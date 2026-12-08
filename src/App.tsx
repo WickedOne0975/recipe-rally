@@ -2150,7 +2150,7 @@ const TESTER_OPTIN_URL = "https://play.google.com/apps/testing/com.reciperally.a
 
 // Invite link for the testers' Discord server. Fill this in once the
 // Recipe Rally Discord is made.
-const DISCORD_REFERRAL_URL = "";
+const DISCORD_REFERRAL_URL = "https://discord.gg/juTFY7GnA6";
 
 function Testers({ signedIn, go }: { signedIn: boolean; go: (v: View) => void }) {
   const ownerEmail = useQuery({
