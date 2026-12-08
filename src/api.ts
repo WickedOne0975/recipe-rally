@@ -19,6 +19,7 @@
 import { z } from "zod";
 import { COMMUNITY_ID, isConfigured, photoUrl, supabase } from "./supabase";
 import { estimateNutrition, parseMeasure, type Ingredient, type NutritionEstimate } from "./lib/nutrition";
+import { dietTagsForIngredients } from "./lib/diet";
 import { priceFor, sectionFor } from "./lib/sections";
 import { uploadPhoto, type Photo } from "./lib/photos";
 
@@ -42,6 +43,11 @@ export type RecipeCard = {
   review_count: number;
   mine: boolean;
   created_at: string;
+  // Diet tags computed from the ingredient list (see src/lib/diet.ts):
+  // keto = no obvious high-carb ingredient, gluten_free = no obvious
+  // source of gluten. A starting filter, not a medical guarantee.
+  keto: boolean;
+  gluten_free: boolean;
 };
 
 export type RecipeDetail = {
@@ -245,6 +251,7 @@ async function toCard(
 ): Promise<RecipeCard> {
   const r = ratings.get(row["id"] as number);
   const avg = r && r.count > 0 ? Math.round((r.sum / r.count) * 10) / 10 : null;
+  const tags = dietTagsForIngredients((row["ingredients"] as Ingredient[]) ?? []);
   return {
     id: row["id"] as number,
     title: row["title"] as string,
@@ -261,6 +268,8 @@ async function toCard(
     review_count: r?.count ?? 0,
     mine: myId !== null && row["owner_id"] === myId,
     created_at: row["created_at"] as string,
+    keto: tags.keto,
+    gluten_free: tags.glutenFree,
   };
 }
 
@@ -357,11 +366,11 @@ export const api = {
     return { ok: true };
   },
 
-  async listRecipes(args: { query?: string; category?: string }): Promise<{
+  async listRecipes(args: { query?: string; category?: string; diets?: ("keto" | "gluten-free")[] }): Promise<{
     recipes: RecipeCard[];
     categories: string[];
   }> {
-    const { query = "", category = "All" } = args;
+    const { query = "", category = "All", diets = [] } = args;
     const myId = await currentUserId();
     const { data, error } = await supabase
       .from("recipes")
@@ -376,6 +385,11 @@ export const api = {
     const q = query.trim().toLowerCase();
     const filtered = rows.filter((r) => {
       if (category !== "All" && r["category"] !== category) return false;
+      if (diets.length > 0) {
+        const tags = dietTagsForIngredients((r["ingredients"] as Ingredient[]) ?? []);
+        if (diets.includes("keto") && !tags.keto) return false;
+        if (diets.includes("gluten-free") && !tags.glutenFree) return false;
+      }
       if (!q) return true;
       const ingredients = (r["ingredients"] as Ingredient[]) ?? [];
       return (

@@ -456,6 +456,16 @@ function RecipeCardView({ recipe, onOpen }: { recipe: RecipeCard; onOpen: () => 
           {recipe.area ? ` · ${recipe.area}` : ""}
           {recipe.time_minutes ? ` · ${recipe.time_minutes} min` : ""}
         </p>
+        {(recipe.keto || recipe.gluten_free) && (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {recipe.keto && (
+              <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">Keto</span>
+            )}
+            {recipe.gluten_free && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Gluten-free</span>
+            )}
+          </div>
+        )}
         <div className="mt-1.5 flex items-center justify-between">
           {recipe.avg_rating !== null ? (
             <span className="flex items-center gap-1.5">
@@ -489,10 +499,13 @@ function Discover({
 }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
+  const [diets, setDiets] = useState<("keto" | "gluten-free")[]>([]);
   const recipes = useQuery({
-    queryKey: ["recipes", query, category],
-    queryFn: () => api.listRecipes({ query, category }),
+    queryKey: ["recipes", query, category, diets],
+    queryFn: () => api.listRecipes({ query, category, diets }),
   });
+  const toggleDiet = (d: "keto" | "gluten-free") =>
+    setDiets((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
   const today = todayStr();
   const todaysPlans = useQuery({
     queryKey: ["plans", today, today],
@@ -568,6 +581,27 @@ function Discover({
           ))}
         </div>
       )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Filter by diet">
+        {(["keto", "gluten-free"] as const).map((d) => (
+          <button
+            key={d}
+            type="button"
+            onClick={() => toggleDiet(d)}
+            aria-pressed={diets.includes(d)}
+            className={`rounded-full px-3 py-1.5 text-sm font-medium ${
+              diets.includes(d)
+                ? "bg-[var(--accent)] text-white"
+                : "border border-[var(--border)] bg-[var(--surface)]"
+            }`}
+          >
+            {d === "keto" ? "Keto" : "Gluten-free"}
+          </button>
+        ))}
+        <span className="text-xs text-[var(--dim)]">
+          Tags come from the ingredients listed — a starting point, not a medical guarantee.
+        </span>
+      </div>
 
       {/* On the web this is the ad slot (a placeholder until AdMob is live).
           On native Android the real AdMob banner is pinned to the bottom of
@@ -704,6 +738,19 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
         <TesterTitleChip title={recipe.author_title} />
         {recipe.time_minutes ? ` · ${recipe.time_minutes} min` : ""}
       </p>
+      {(recipe.keto || recipe.gluten_free) && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {recipe.keto && (
+            <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">Keto</span>
+          )}
+          {recipe.gluten_free && (
+            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Gluten-free</span>
+          )}
+          <span className="text-xs text-[var(--dim)]">
+            Tagged from the ingredients listed — check with your doctor before relying on it.
+          </span>
+        </div>
+      )}
       <div className="mt-1 flex items-center gap-2">
         {recipe.avg_rating !== null ? (
           <>
