@@ -1,0 +1,25 @@
+ext {
+    minSdkVersion = 26
+    compileSdkVersion = 37
+    targetSdkVersion = 37
+    androidxActivityVersion = '1.13.0'
+    androidxAppCompatVersion = '1.8.0'
+    androidxCoordinatorLayoutVersion = '1.3.0'
+    androidxCoreVersion = '1.19.1'
+    androidxFragmentVersion = '1.9.1'
+    coreSplashScreenVersion = '1.2.0'
+    androidxWebkitVersion = '1.17.1'
+    junitVersion = '4.13.2'
+    androidxJunitVersion = '1.3.0'
+    androidxEspressoCoreVersion = '3.7.0'
+    cordovaAndroidVersion = '15.1.0'
+    // Align the Kotlin Gradle plugin version across all modules. The
+    // @capacitor-community/admob plugin reads rootProject.ext.kotlin_version
+    // and defaults to 2.2.20; pinning one version here avoids two Kotlin
+    // plugin versions on the module classpaths (which breaks the
+    // 'kotlin-android' plugin application with "extension already registered").
+    kotlin_version = '2.2.10'
+    // Pin play-services-ads (the admob plugin defaults to the dynamic
+    // version 25.4.+, which forces Gradle to list versions from Maven Central).
+    playServicesAdsVersion = '25.4.0'
+}

@@ -1,0 +1,29 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+dist-ssr/
+
+# local env (keys live here — never commit)
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Android signing + client config — never commit the keystore.
+# google-services.json is a public client key, but keep it out of a
+# public repo; copy your own copy into android/app/ to build Android.
+*.jks
+*.keystore
+local.properties
+android/app/google-services.json
+
+# editor / OS
+.DS_Store
+*.local
+.vercel
+
+# python cache
+__pycache__/
+*.pyc

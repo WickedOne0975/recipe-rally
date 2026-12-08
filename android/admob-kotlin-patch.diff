@@ -1,0 +1,20 @@
+--- /tmp/admob-pristine/package/android/build.gradle	1985-10-26 08:15:00.000000000 +0000
++++ /home/hatch/workspace/goals/recipe-sharing-app/ported-app/node_modules/@capacitor-community/admob/android/build.gradle	2026-12-02 03:35:21.124130668 +0000
+@@ -22,7 +22,6 @@
+ }
+ 
+ apply plugin: 'com.android.library'
+-apply plugin: 'kotlin-android'
+ 
+ android {
+     namespace = "com.getcapacitor.community.admob.admob"
+@@ -47,9 +46,6 @@
+         sourceCompatibility JavaVersion.VERSION_21
+         targetCompatibility JavaVersion.VERSION_21
+     }
+-    kotlinOptions {
+-        jvmTarget = JavaVersion.VERSION_21
+-    }
+ }
+ 
+ repositories {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <!-- Recipe Rally is a single-page app: Discover, Planner, Shopping,
+       Community and Profile are views inside one page, not separate URLs,
+       so the homepage is the only crawlable address for now. -->
+  <url>
+    <loc>https://reciperally.com/</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>

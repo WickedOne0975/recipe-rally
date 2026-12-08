@@ -1,0 +1,94 @@
+/* Web-font slot: uncomment the line below and put your font there. A web-font
+   @import must come before the Tailwind import — an @import placed after any
+   other rule is a build error, and it is reported against a line number in the
+   expanded Tailwind output, far past the end of this file, so the message
+   cannot point you at the mistake. */
+/* @import url('https://fonts.googleapis.com/css2?family=Your+Font:wght@400..700&display=swap'); */
+@import "tailwindcss";
+
+/* Safe-area insets on phones with notches. The prototype got these from
+   the Muse host SDK; on the open web they come straight from the browser. */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.safe-area-top {
+  height: env(safe-area-inset-top, 0px);
+}
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #faf5ee;
+  --surface: #fffdf8;
+  --text: #2b1c12;
+  --dim: #7a6a5c;
+  --border: #e7dccb;
+  --accent: #b3401e;
+  --accent2: #5f7161;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: #f3ead9;
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1d140e;
+    --surface: #2a1e15;
+    --text: #f3e9dc;
+    --dim: #b8a48f;
+    --border: #453325;
+    --accent: #e0704a;
+    --accent2: #9db29e;
+    --space-surface-alt: #38291b;
+  }
+}
+
+.font-display {
+  font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+  }
+}
+
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}
+
+/* Native Android: the AdMob banner is pinned to the bottom of the screen, so
+   give the page bottom padding while it is visible (the class is set by
+   src/lib/ads.ts). Without this the banner covers the last row of content. */
+html.ad-banner-visible main {
+  padding-bottom: 6.5rem;
+}

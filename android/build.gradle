@@ -1,0 +1,56 @@
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+buildscript {
+    
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.4.1'
+        classpath 'com.google.gms:google-services:4.5.0'
+
+        // NOTE: Do not place your application dependencies here; they belong
+        // in the individual module build.gradle files
+    }
+}
+
+apply from: "variables.gradle"
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+// Force activity-ktx to match activity 1.13.0. Fragment 1.9.1 pulls in
+// activity-ktx 1.8.1, whose ViewModel-lazy classes were moved into the main
+// activity artifact in 1.13.0 — having both on the classpath fails the
+// release duplicate-classes check. (Capacitor pins activity 1.13.0.)
+// The same merge happened for the other -ktx artifacts: their classes moved
+// into the base artifact, so the -ktx artifact must match the base version
+// (older -ktx versions still contain the classes and duplicate them).
+// kotlin-stdlib-jdk7/jdk8 are forced to the pinned Kotlin version, where they
+// are empty shims; the old 1.6.21 versions still contain stdlib classes.
+subprojects {
+    configurations.all {
+        resolutionStrategy.force 'androidx.activity:activity-ktx:1.13.0'
+        resolutionStrategy.force 'androidx.core:core-ktx:1.19.1'
+        resolutionStrategy.force 'androidx.lifecycle:lifecycle-runtime-ktx:2.10.0'
+        resolutionStrategy.force 'androidx.savedstate:savedstate-ktx:1.4.0'
+        resolutionStrategy.force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.2.10'
+        resolutionStrategy.force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.2.10'
+        // The JVM variant of the Compose runtime annotation duplicates the
+        // Android variant on the classpath; the Android variant is the one
+        // this app needs. (Do NOT exclude androidx.annotation:annotation-jvm
+        // the same way — the Capacitor sources compile against its
+        // androidx.annotation classes; its duplicate LICENSE.txt is handled
+        // by the packaging exclusion in app/build.gradle instead.)
+        exclude group: 'androidx.compose.runtime', module: 'runtime-annotation-jvm'
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}
