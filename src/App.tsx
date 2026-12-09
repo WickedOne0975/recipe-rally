@@ -27,6 +27,9 @@ type Photo = { dataBase64: string; mimeType: string };
 function useSession() {
   const [userId, setUserId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  // True while the cook arrived through a password-recovery email link:
+  // the app must show a new-password form instead of the normal screens.
+  const [recovery, setRecovery] = useState(false);
   useEffect(() => {
     let alive = true;
     supabase.auth.getSession().then(({ data }) => {
@@ -34,7 +37,9 @@ function useSession() {
       setUserId(data.session?.user.id ?? null);
       setReady(true);
     });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") setRecovery(true);
+      if (event === "SIGNED_OUT") setRecovery(false);
       setUserId(session?.user.id ?? null);
       setReady(true);
     });
@@ -43,7 +48,120 @@ function useSession() {
       listener.subscription.unsubscribe();
     };
   }, []);
-  return { userId, signedIn: userId !== null, ready };
+  return { userId, signedIn: userId !== null, ready, recovery, clearRecovery: () => setRecovery(false) };
+}
+
+// New-password form shown after the cook clicks the link in a
+// password-reset email. The recovery session is already signed in, so
+// updateUser sets the new password directly.
+function ResetPasswordView({ onDone }: { onDone: () => void }) {
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    if (password !== confirmPassword) {
+      setError("Passwords don't match — check them and try again.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error: err } = await supabase.auth.updateUser({ password });
+      if (err) throw err;
+      setDone(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't set the new password — try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (done) {
+    return (
+      <div className="mx-auto max-w-md text-center">
+        <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
+          <img src="/logo.webp" alt="Recipe Rally" className="mx-auto h-16 w-16 rounded-2xl object-cover" />
+          <h1 className="font-display mt-3 text-2xl font-bold">Password updated</h1>
+          <p className="mt-2 leading-relaxed text-[var(--dim)]">
+            Your new password is set and you're signed in. Keep cooking.
+          </p>
+          <button type="button" className={`${btnPrimary} mt-4 w-full`} onClick={onDone}>
+            Start cooking
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-md">
+      <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
+        <img src="/logo.webp" alt="Recipe Rally" className="mx-auto h-16 w-16 rounded-2xl object-cover" />
+        <h1 className="font-display mt-3 text-2xl font-bold">Set a new password</h1>
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          You came here from the reset email — pick a new password for your Recipe Rally account.
+        </p>
+        <form className="mt-4 space-y-3" onSubmit={submit}>
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium">New password</span>
+            <div className="relative">
+              <input
+                type={showPassword ? "text" : "password"}
+                aria-label="New password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 6 characters"
+                minLength={6}
+                required
+                className={`${inputCls} pr-16`}
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                onClick={() => setShowPassword(!showPassword)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-sm font-medium text-[var(--accent)]"
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium">Confirm new password</span>
+            <div className="relative">
+              <input
+                type={showConfirm ? "text" : "password"}
+                aria-label="Confirm new password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Type your new password again"
+                minLength={6}
+                required
+                className={`${inputCls} pr-16`}
+              />
+              <button
+                type="button"
+                aria-label={showConfirm ? "Hide password" : "Show password"}
+                onClick={() => setShowConfirm(!showConfirm)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-sm font-medium text-[var(--accent)]"
+              >
+                {showConfirm ? "Hide" : "Show"}
+              </button>
+            </div>
+          </label>
+          {error && <p className="text-sm text-[var(--accent)]">{error}</p>}
+          <button type="submit" className={`${btnPrimary} w-full`} disabled={busy}>
+            {busy ? "Please wait…" : "Set new password"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
 }
 
 function AuthView({ onDone }: { onDone: () => void }) {
@@ -60,6 +178,27 @@ function AuthView({ onDone }: { onDone: () => void }) {
   const [resent, setResent] = useState(false);
   const [resendError, setResendError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Forgot-password flow: the cook types their email, Supabase sends a
+  // reset link to reciperally.com, and the app opens ResetPasswordView.
+  const [forgot, setForgot] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+  const [resetError, setResetError] = useState("");
+
+  const sendReset = async () => {
+    setResetError("");
+    setBusy(true);
+    try {
+      const { error: err } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: "https://reciperally.com/",
+      });
+      if (err) throw err;
+      setResetSent(true);
+    } catch (err) {
+      setResetError(err instanceof Error ? err.message : "Couldn't send the reset email — try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -174,6 +313,52 @@ function AuthView({ onDone }: { onDone: () => void }) {
             ? "Sign in to add recipes, plan meals and keep your shopping lists."
             : "Free to join. Your recipes, planner and lists are yours — sign in with your email."}
         </p>
+        {forgot ? (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm leading-relaxed text-[var(--dim)]">
+              Enter the email you signed up with and we&apos;ll send you a link to set a new password.
+            </p>
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium">Email</span>
+              <input
+                type="email"
+                aria-label="Email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                required
+                className={inputCls}
+              />
+            </label>
+            {resetSent && (
+              <p className="text-sm text-[var(--accent2)]">
+                Email sent — check your inbox for the reset link from Recipe Rally, then click it to pick a
+                new password.
+              </p>
+            )}
+            {resetError && <p className="text-sm text-[var(--accent)]">{resetError}</p>}
+            <button
+              type="button"
+              className={`${btnPrimary} w-full`}
+              disabled={busy || !email.trim()}
+              onClick={sendReset}
+            >
+              {busy ? "Please wait…" : "Send reset email"}
+            </button>
+            <button
+              type="button"
+              className="w-full text-center text-sm font-medium text-[var(--accent)]"
+              onClick={() => {
+                setForgot(false);
+                setResetSent(false);
+                setResetError("");
+              }}
+            >
+              Back to sign in
+            </button>
+          </div>
+        ) : (
+        <>
         <form className="mt-4 space-y-3" onSubmit={submit}>
           {mode === "up" && (
             <label className="block">
@@ -223,6 +408,18 @@ function AuthView({ onDone }: { onDone: () => void }) {
               </button>
             </div>
           </label>
+          {mode === "in" && (
+            <button
+              type="button"
+              className="text-sm font-medium text-[var(--accent)]"
+              onClick={() => {
+                setForgot(true);
+                setError("");
+              }}
+            >
+              Forgot password?
+            </button>
+          )}
           {mode === "up" && (
             <label className="block">
               <span className="mb-1 block text-sm font-medium">Confirm password</span>
@@ -264,6 +461,8 @@ function AuthView({ onDone }: { onDone: () => void }) {
         >
           {mode === "in" ? "New here? Create a free account" : "Already have an account? Sign in"}
         </button>
+        </>
+        )}
       </div>
       <p className="mt-3 text-center text-sm text-[var(--dim)]">
         You can still browse recipes without signing in — an account is only needed to add, plan and save.
@@ -2502,6 +2701,24 @@ export function App() {
             rebuild, or set them in Vercel's environment variables.
           </p>
         </div>
+      </div>
+    );
+  }
+
+  // The cook clicked the link in a password-reset email: show the
+  // new-password form instead of the normal screens.
+  if (session.recovery) {
+    return (
+      <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+        <div aria-hidden className="safe-area-top" />
+        <main className="mx-auto max-w-5xl px-4 pt-10 pb-10">
+          <ResetPasswordView
+            onDone={() => {
+              session.clearRecovery();
+              go({ kind: "discover" });
+            }}
+          />
+        </main>
       </div>
     );
   }
