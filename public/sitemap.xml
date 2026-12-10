@@ -1,12 +1,54 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <!-- Recipe Rally is a single-page app: Discover, Planner, Shopping,
-       Community and Profile are views inside one page, not separate URLs,
-       so the homepage is the only crawlable address for now. -->
+  <!-- Fallback sitemap shipped in the repo. The build-time prerender
+       (scripts/prerender.mjs) overwrites dist/sitemap.xml with the full
+       list — every tab plus every recipe URL. -->
   <url>
     <loc>https://reciperally.com/</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-12-10</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://reciperally.com/discover</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://reciperally.com/planner</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://reciperally.com/shopping</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://reciperally.com/community</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://reciperally.com/groups</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://reciperally.com/profile</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://reciperally.com/testers</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
   </url>
 </urlset>

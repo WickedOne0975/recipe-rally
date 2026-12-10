@@ -21,6 +21,7 @@ import { logAppEvent, logScreen } from "./lib/analytics";
 import { initBilling, ownsPro, purchasePro, restorePro, PRO_PRICE_LABEL } from "./lib/billing";
 import { isNative } from "./lib/native";
 import { loadPro, savePro } from "./lib/pro";
+import { PAGE_META, SITE_URL, setPageMeta } from "./lib/meta";
 import { isConfigured, supabase } from "./supabase";
 
 type Photo = { dataBase64: string; mimeType: string };
@@ -489,6 +490,77 @@ type View =
   | { kind: "form"; id: number | null }
   | { kind: "print"; mode: "week" | "month"; from: string; to: string }
   | { kind: "auth" };
+
+// ---------- deep links (History-API routing) ----------
+// Every tab and every recipe has its own real URL, e.g. /discover and
+// /recipe/123. Vercel serves the prerendered static page for a known URL
+// and falls back to index.html for the rest (see vercel.json); the app
+// then opens the view that matches the address bar instead of always
+// landing on Discover. In the Capacitor app the URL is https://localhost/
+// and pushState works the same way; it is guarded so a non-http context
+// (or a restricted WebView) never breaks in-app navigation.
+function viewToPath(v: View): string {
+  switch (v.kind) {
+    case "discover":
+      return "/discover";
+    case "recipe":
+      return `/recipe/${v.id}`;
+    case "planner":
+      return "/planner";
+    case "shopping":
+      return "/shopping";
+    case "feed":
+      return "/community";
+    case "groups":
+      return "/groups";
+    case "group":
+      return `/group/${v.id}`;
+    case "testers":
+      return "/testers";
+    case "profile":
+      return "/profile";
+    case "form":
+      return v.id === null ? "/recipe/new" : `/recipe/${v.id}/edit`;
+    case "print":
+      return `/print?mode=${v.mode}&from=${encodeURIComponent(v.from)}&to=${encodeURIComponent(v.to)}`;
+    case "auth":
+      return "/signin";
+  }
+}
+
+/** Parse an address-bar path back into a view. Returns null for unknown paths. */
+function pathToView(pathname: string, search: string): View | null {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  if (path === "/" || path === "/index.html" || path === "/discover") return { kind: "discover" };
+  if (path === "/planner") return { kind: "planner" };
+  if (path === "/shopping") return { kind: "shopping" };
+  if (path === "/community") return { kind: "feed" };
+  if (path === "/groups") return { kind: "groups" };
+  if (path === "/testers") return { kind: "testers" };
+  if (path === "/profile") return { kind: "profile" };
+  if (path === "/signin") return { kind: "auth" };
+  if (path === "/recipe/new") return { kind: "form", id: null };
+  const recipe = path.match(/^\/recipe\/(\d+)$/);
+  if (recipe) return { kind: "recipe", id: Number(recipe[1]) };
+  const edit = path.match(/^\/recipe\/(\d+)\/edit$/);
+  if (edit) return { kind: "form", id: Number(edit[1]) };
+  const group = path.match(/^\/group\/(\d+)$/);
+  if (group) return { kind: "group", id: Number(group[1]) };
+  if (path === "/print") {
+    const q = new URLSearchParams(search);
+    const mode = q.get("mode") === "month" ? "month" : "week";
+    return { kind: "print", mode, from: q.get("from") ?? todayStr(), to: q.get("to") ?? todayStr() };
+  }
+  return null;
+}
+
+function pushPath(path: string): void {
+  try {
+    if (window.location.protocol.startsWith("http")) window.history.pushState(null, "", path);
+  } catch {
+    // Non-http context (or a restricted WebView): in-app navigation still works.
+  }
+}
 
 // ---------- date helpers (local calendar days) ----------
 function fmtDate(d: Date): string {
@@ -1070,6 +1142,22 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
   useEffect(() => {
     if (recipe && servings === null) setServings(recipe.servings);
   }, [recipe, servings]);
+
+  // Deep-link meta: the recipe's own title, description and photo as the
+  // page's Open Graph tags once it loads (the prerendered HTML already
+  // carries them for a fresh load; this covers in-app navigation).
+  useEffect(() => {
+    if (!recipe) return;
+    setPageMeta({
+      title: `${recipe.title} | Recipe Rally`,
+      description: recipe.description?.trim()
+        ? recipe.description.trim().slice(0, 160)
+        : `${recipe.title} — a ${recipe.category} recipe shared on Recipe Rally.`,
+      image: recipe.image_url ?? undefined,
+      url: `${SITE_URL}/recipe/${id}`,
+      type: "article",
+    });
+  }, [recipe, id]);
 
   const addReview = useMutation({
     mutationFn: () =>
@@ -3181,6 +3269,21 @@ function GroupView({ id, go, signedIn }: { id: number; go: (v: View) => void; si
   });
   const myId = myIdQ.data ?? null;
   const [body, setBody] = useState("");
+
+  // Deep-link meta for the group page (see RecipeDetail for the same pattern).
+  useEffect(() => {
+    const g = groupQ.data?.group;
+    if (!g) return;
+    setPageMeta({
+      title: `${g.name} | Recipe Rally`,
+      description: g.bio?.trim()
+        ? g.bio.trim().slice(0, 160)
+        : `${g.name} — a cooking group on Recipe Rally.`,
+      image: g.avatar_url ?? undefined,
+      url: `${SITE_URL}/group/${id}`,
+      type: "article",
+    });
+  }, [groupQ.data, id]);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [bodyError, setBodyError] = useState("");
   const [memberSearch, setMemberSearch] = useState("");
@@ -3836,7 +3939,10 @@ function Testers({ signedIn, go }: { signedIn: boolean; go: (v: View) => void })
 }
 
 export function App() {
-  const [view, setView] = useState<View>({ kind: "discover" });
+  // Open the view the address bar points at (deep link), not always Discover.
+  const [view, setView] = useState<View>(
+    () => pathToView(window.location.pathname, window.location.search) ?? { kind: "discover" },
+  );
   const [proPreview, setProPreview] = useState(false);
   // Real Pro ownership (native purchase). On the web this stays false and
   // the preview toggle above is the only way to see the ad-free view.
@@ -3844,10 +3950,41 @@ export function App() {
   const session = useSession();
   const go = (v: View) => {
     setView(v);
+    pushPath(viewToPath(v));
     window.scrollTo({ top: 0 });
   };
   const activeTab = TABS.some((t) => t.kind === view.kind) ? view.kind : "discover";
   const adsOff = pro || proPreview;
+
+  // Back/forward buttons and an unknown address: follow the address bar.
+  useEffect(() => {
+    if (pathToView(window.location.pathname, window.location.search) === null) {
+      try {
+        if (window.location.protocol.startsWith("http")) {
+          window.history.replaceState(null, "", "/discover");
+        }
+      } catch {
+        // Non-http context: leave the address alone.
+      }
+    }
+    const onPop = () => {
+      setView(pathToView(window.location.pathname, window.location.search) ?? { kind: "discover" });
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  // Title + description + Open Graph tags for tab views. Recipe and group
+  // pages set their own, richer meta once their data loads (see
+  // RecipeDetail and GroupView), so they are skipped here — a parent effect
+  // would otherwise overwrite the child's specific tags.
+  useEffect(() => {
+    if (view.kind === "recipe" || view.kind === "group") return;
+    const base = PAGE_META[view.kind];
+    if (!base) return;
+    setPageMeta({ ...base, url: `${SITE_URL}${viewToPath(view).split("?")[0]}` });
+  }, [view]);
 
   // Native Android only: initialise ads and billing once at launch, then
   // re-check Google Play for an existing Pro purchase. No-ops on the web.
