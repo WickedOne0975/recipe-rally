@@ -59,6 +59,42 @@ export function setPageMeta(meta: PageMeta): void {
   upsertMeta('meta[name="twitter:image"]', () => metaByName("twitter:image"), image);
 }
 
+/** Clean a recipe description: the Wikibooks import left "| Category |
+ *  Cuisine" table markup at the front of ~1,200 descriptions, so the
+ *  one-line description used to start with a stray "|". Split on pipes,
+ *  drop empty segments, rejoin — never a leading or doubled separator.
+ *  Mirrors cleanDescription() in scripts/prerender.mjs — keep the two in sync. */
+export function cleanDescription(raw: string | null | undefined): string {
+  return String(raw ?? "")
+    .split("|")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(" | ");
+}
+
+export type RecipeDescriptionInput = {
+  title: string;
+  description?: string | null;
+  category?: string | null;
+  area?: string | null;
+};
+
+/** One-line description for a recipe page: a plain sentence first, then
+ *  the cleaned description (or category/area info when there is none).
+ *  Mirrors recipeDescription() in scripts/prerender.mjs — keep the two in sync. */
+export function recipeDescription(recipe: RecipeDescriptionInput): string {
+  const lead = `Try this ${recipe.title} recipe on Recipe Rally.`;
+  const cleaned = cleanDescription(recipe.description);
+  if (cleaned) {
+    const text = `${lead} ${cleaned}`;
+    return text.length > 160 ? `${text.slice(0, 159).trimEnd()}…` : text;
+  }
+  const kind = [recipe.category, recipe.area ? `${recipe.area} cuisine` : ""]
+    .filter(Boolean)
+    .join(" — ");
+  return kind ? `${lead} A ${kind} recipe.` : lead;
+}
+
 /** Titles + descriptions for the tab pages (paths in src/App.tsx viewToPath). */
 export const PAGE_META: Record<string, PageMeta> = {
   discover: {

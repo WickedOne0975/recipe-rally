@@ -21,7 +21,7 @@ import { logAppEvent, logScreen } from "./lib/analytics";
 import { initBilling, ownsPro, purchasePro, restorePro, PRO_PRICE_LABEL } from "./lib/billing";
 import { isNative } from "./lib/native";
 import { loadPro, savePro } from "./lib/pro";
-import { PAGE_META, SITE_URL, setPageMeta } from "./lib/meta";
+import { PAGE_META, SITE_URL, recipeDescription, setPageMeta } from "./lib/meta";
 import { isConfigured, supabase } from "./supabase";
 
 type Photo = { dataBase64: string; mimeType: string };
@@ -1150,14 +1150,23 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
     if (!recipe) return;
     setPageMeta({
       title: `${recipe.title} | Recipe Rally`,
-      description: recipe.description?.trim()
-        ? recipe.description.trim().slice(0, 160)
-        : `${recipe.title} — a ${recipe.category} recipe shared on Recipe Rally.`,
+      description: recipeDescription(recipe),
       image: recipe.image_url ?? undefined,
       url: `${SITE_URL}/recipe/${id}`,
       type: "article",
     });
   }, [recipe, id]);
+
+  // A missing recipe gets a "not found" title instead of keeping the
+  // previous page's tags (or the homepage defaults).
+  useEffect(() => {
+    if (!detail.error) return;
+    setPageMeta({
+      title: "Recipe not found | Recipe Rally",
+      description: "This recipe doesn't exist or was removed. Browse thousands of other recipes on Recipe Rally.",
+      url: `${SITE_URL}/recipe/${id}`,
+    });
+  }, [detail.error, id]);
 
   const addReview = useMutation({
     mutationFn: () =>
@@ -1205,7 +1214,27 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
   });
 
   if (detail.isPending) return <p className="text-[var(--dim)]">Loading recipe…</p>;
-  if (detail.error || !recipe) return <p className="text-[var(--accent)]">That recipe couldn't be loaded.</p>;
+  if (detail.error || !recipe) {
+    const isNotFound = detail.error instanceof Error && /not found/i.test(detail.error.message);
+    if (isNotFound) {
+      return (
+        <main className="mx-auto max-w-5xl px-3 py-8">
+          <h1 className="font-display text-2xl font-bold">Recipe not found</h1>
+          <p className="mt-2 text-[var(--dim)]">This recipe doesn&apos;t exist or was removed.</p>
+          <p className="mt-4">
+            <button
+              type="button"
+              onClick={() => go({ kind: "discover" })}
+              className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white"
+            >
+              Browse recipes
+            </button>
+          </p>
+        </main>
+      );
+    }
+    return <p className="text-[var(--accent)]">That recipe couldn&apos;t be loaded.</p>;
+  }
 
   const shownServings = servings ?? recipe.servings;
   const factor = shownServings / recipe.servings;
@@ -3953,7 +3982,9 @@ export function App() {
     pushPath(viewToPath(v));
     window.scrollTo({ top: 0 });
   };
-  const activeTab = TABS.some((t) => t.kind === view.kind) ? view.kind : "discover";
+  // No tab is active on a recipe/group/form page — the old fallback to
+  // "discover" made Discover look highlighted while viewing a recipe.
+  const activeTab: View["kind"] | null = TABS.some((t) => t.kind === view.kind) ? view.kind : null;
   const adsOff = pro || proPreview;
 
   // Back/forward buttons and an unknown address: follow the address bar.

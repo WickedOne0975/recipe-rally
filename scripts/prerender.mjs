@@ -69,6 +69,32 @@ function oneLine(s, max = 160) {
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 
+// Clean a recipe description: the Wikibooks import left "| Category |
+// Cuisine" table markup at the front of ~1,200 descriptions, so the
+// one-line description used to start with a stray "|". Split on pipes,
+// drop empty segments, rejoin — never a leading or doubled separator.
+// Mirrors cleanDescription() in src/lib/meta.ts — keep the two in sync.
+function cleanDescription(raw) {
+  return String(raw ?? "")
+    .split("|")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(" | ");
+}
+
+// One-line description for a recipe page: a plain sentence first, then the
+// cleaned description (or category/area info when there is none).
+// Mirrors recipeDescription() in src/lib/meta.ts — keep the two in sync.
+function recipeDescription(recipe) {
+  const lead = `Try this ${recipe.title} recipe on Recipe Rally.`;
+  const cleaned = cleanDescription(recipe.description);
+  if (cleaned) return oneLine(`${lead} ${cleaned}`);
+  const kind = [recipe.category, recipe.area ? `${recipe.area} cuisine` : ""]
+    .filter(Boolean)
+    .join(" — ");
+  return kind ? `${lead} A ${kind} recipe.` : lead;
+}
+
 // --- template (the built index.html) ---
 function loadTemplate() {
   return readFileSync(join(distDir, "index.html"), "utf-8");
@@ -168,11 +194,12 @@ function recipeBody(recipe, image) {
   ]
     .filter(Boolean)
     .join(" · ");
+  const cleanedDescription = cleanDescription(recipe.description);
   return (
     `<main><p><a href="${SITE_URL}/">Recipe Rally</a></p>` +
     `<h1>${esc(recipe.title)}</h1>` +
     (image ? `<p><img src="${escAttr(image)}" alt="${escAttr(recipe.title)}" /></p>` : "") +
-    (recipe.description ? `<p>${esc(recipe.description)}</p>` : "") +
+    (cleanedDescription ? `<p>${esc(cleanedDescription)}</p>` : "") +
     (facts ? `<p>${facts}</p>` : "") +
     (ingItems ? `<h2>Ingredients</h2><ul>${ingItems}</ul>` : "") +
     (steps ? `<h2>Instructions</h2>${steps}` : "") +
@@ -255,7 +282,7 @@ const TABS = [
   },
 ];
 
-function tabBody(tab, recipes) {
+function tabBody(tab, recipes, posts = []) {
   let extra = "";
   if (tab.path === "discover" && recipes.length > 0) {
     const latest = [...recipes].sort((a, b) => b.id - a.id).slice(0, 50);
@@ -264,9 +291,76 @@ function tabBody(tab, recipes) {
       latest.map((r) => `<li><a href="${SITE_URL}/recipe/${r.id}">${esc(r.title)}</a></li>`).join("") +
       `</ul>`;
   }
+  if (tab.path === "community") {
+    return communityBody(posts, recipes);
+  }
   return (
     `<main><p><a href="${SITE_URL}/">Recipe Rally</a></p>` +
     `<h1>${esc(tab.title.replace(" | Recipe Rally", ""))}</h1><p>${esc(tab.blurb)}</p>${extra}</main>`
+  );
+}
+
+// Community page: the actual recent posts (text + author + recipe link
+// when a post is about a recipe), then the latest recipes. When there are
+// no posts yet — or the posts fetch failed — the page still carries the
+// intro and real recipe links, never a bare shell.
+function communityBody(posts, recipes) {
+  const byId = new Map(recipes.map((r) => [r.id, r]));
+  let postsHtml = "";
+  if (posts.length > 0) {
+    postsHtml =
+      `<h2>Recent posts</h2>` +
+      posts
+        .map((p) => {
+          const r = p.recipe_id ? byId.get(p.recipe_id) : null;
+          const body = oneLine(p.body ?? "", 500);
+          return (
+            `<article><p>${esc(body)}</p>` +
+            `<p>— ${esc(p.author_name ?? "A cook")}` +
+            (r ? ` · <a href="${SITE_URL}/recipe/${r.id}">${esc(r.title)}</a>` : "") +
+            `</p></article>`
+          );
+        })
+        .join("");
+  } else {
+    postsHtml =
+      `<p>No posts yet — be the first to share a recipe, a photo, or a kitchen win with the community.</p>`;
+  }
+  const latest = [...recipes].sort((a, b) => b.id - a.id).slice(0, 20);
+  const list =
+    latest.length > 0
+      ? `<h2>Latest recipes</h2><ul>` +
+        latest.map((r) => `<li><a href="${SITE_URL}/recipe/${r.id}">${esc(r.title)}</a></li>`).join("") +
+        `</ul>`
+      : `<p><a href="${SITE_URL}/discover">Browse recipes</a></p>`;
+  return (
+    `<main><p><a href="${SITE_URL}/">Recipe Rally</a></p>` +
+    `<h1>Community</h1><p>See what fellow cooks are sharing — recipes, photos and kitchen wins from the Recipe Rally community.</p>` +
+    postsHtml +
+    list +
+    `</main>`
+  );
+}
+
+// Homepage: the same treatment as Discover — intro + latest recipes with
+// links — so the front door has readable text, not just the app shell.
+// The app's default landing view is Discover, so mirroring its content is
+// the honest choice. Written over dist/index.html itself (the template is
+// already loaded in memory by then).
+function homeBody(recipes) {
+  const latest = [...recipes].sort((a, b) => b.id - a.id).slice(0, 50);
+  const list =
+    latest.length > 0
+      ? `<h2>Latest recipes</h2><ul>` +
+        latest.map((r) => `<li><a href="${SITE_URL}/recipe/${r.id}">${esc(r.title)}</a></li>`).join("") +
+        `</ul>`
+      : `<p><a href="${SITE_URL}/discover">Browse recipes</a></p>`;
+  return (
+    `<main><h1>Recipe Rally</h1>` +
+    `<p>Share recipes, plan meals and build shopping lists automatically — free to join. ` +
+    `Browse thousands of recipes shared by home cooks, save the ones you love, and plan your week.</p>` +
+    list +
+    `</main>`
   );
 }
 
@@ -292,6 +386,19 @@ function buildSitemap(recipes) {
   );
 }
 
+// --- Supabase: fetch recent community posts (public read) ---
+async function fetchPosts() {
+  const url =
+    `${supabaseUrl}/rest/v1/posts` +
+    `?select=id,author_name,body,recipe_id,photo_path,created_at` +
+    `&order=created_at.desc&limit=50`;
+  const res = await fetch(url, {
+    headers: { apikey: supabaseAnonKey, Authorization: `Bearer ${supabaseAnonKey}` },
+  });
+  if (!res.ok) throw new Error(`Supabase posts fetch failed: HTTP ${res.status}`);
+  return await res.json();
+}
+
 // --- main ---
 const template = loadTemplate();
 let recipes = [];
@@ -309,6 +416,19 @@ if (!supabaseUrl || !supabaseAnonKey) {
   }
 }
 
+let posts = [];
+if (supabaseUrl && supabaseAnonKey) {
+  try {
+    posts = await fetchPosts();
+    console.log(`[prerender] fetched ${posts.length} community posts from Supabase.`);
+  } catch (e) {
+    console.warn(
+      `[prerender] WARNING: posts fetch failed (${e.message}) — community page falls back to intro + latest recipes.`,
+    );
+    posts = [];
+  }
+}
+
 for (const tab of TABS) {
   writePage(
     `${tab.path}/index.html`,
@@ -318,17 +438,31 @@ for (const tab of TABS) {
       description: tab.description,
       image: DEFAULT_OG_IMAGE,
       url: `${SITE_URL}/${tab.path}`,
-      bodyHtml: tabBody(tab, recipes),
+      bodyHtml: tabBody(tab, recipes, posts),
     }),
   );
 }
 
+// Homepage: same treatment as Discover — intro + latest recipes — written
+// over dist/index.html itself. Without this the front door is just the app
+// shell and search engines find nothing there.
+writeFileSync(
+  join(distDir, "index.html"),
+  renderPage({
+    template,
+    title: "Recipe Rally — Share recipes, plan meals & build shopping lists",
+    description:
+      "Recipe Rally — share recipes, plan meals and build shopping lists automatically. Free to join.",
+    image: DEFAULT_OG_IMAGE,
+    url: `${SITE_URL}/`,
+    bodyHtml: homeBody(recipes),
+  }),
+  "utf-8",
+);
+
 for (const recipe of recipes) {
   const image = recipeImageUrl(recipe.image_path);
-  const description = oneLine(
-    recipe.description ||
-      `${recipe.title} — a ${recipe.category || "recipe"} shared on Recipe Rally.`,
-  );
+  const description = recipeDescription(recipe);
   writePage(
     `recipe/${recipe.id}/index.html`,
     renderPage({
@@ -346,5 +480,5 @@ for (const recipe of recipes) {
 
 writeFileSync(join(distDir, "sitemap.xml"), buildSitemap(recipes), "utf-8");
 console.log(
-  `[prerender] done: ${recipes.length} recipe pages, ${TABS.length} tab pages, sitemap with ${recipes.length + TABS.length + 1} URLs.`,
+  `[prerender] done: ${recipes.length} recipe pages, ${TABS.length} tab pages, homepage, ${posts.length} community posts, sitemap with ${recipes.length + TABS.length + 1} URLs.`,
 );
