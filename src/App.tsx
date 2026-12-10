@@ -4,6 +4,10 @@ import {
   api,
   REPORT_REASONS,
   TESTER_TITLES,
+  type Group,
+  type GroupListItem,
+  type GroupMember,
+  type GroupShare,
   type Plan,
   type Post,
   type Profile,
@@ -478,6 +482,8 @@ type View =
   | { kind: "planner" }
   | { kind: "shopping" }
   | { kind: "feed" }
+  | { kind: "groups" }
+  | { kind: "group"; id: number }
   | { kind: "testers" }
   | { kind: "profile" }
   | { kind: "form"; id: number | null }
@@ -630,6 +636,51 @@ function TesterTitleChip({ title }: { title: string | null }) {
   return (
     <span className="ml-1 inline-block rounded-full border border-amber-500/60 bg-amber-100 px-2 py-0.5 align-middle text-[11px] font-bold whitespace-nowrap text-amber-800">
       {title}
+    </span>
+  );
+}
+
+// Follow / unfollow a cook, with their follower count. Hidden entirely
+// when the follows table is not set up yet (migration 0003).
+function FollowButton({ userId, showCount = false }: { userId: string; showCount?: boolean }) {
+  const queryClient = useQueryClient();
+  const info = useQuery({
+    queryKey: ["follow-info", userId],
+    queryFn: () => api.getFollowInfo({ user_id: userId }),
+  });
+  const follow = useMutation({
+    mutationFn: () => api.followUser({ user_id: userId }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["follow-info", userId] });
+      queryClient.invalidateQueries({ queryKey: ["posts"] });
+      queryClient.invalidateQueries({ queryKey: ["feed-posts"] });
+    },
+  });
+  const unfollow = useMutation({
+    mutationFn: () => api.unfollowUser({ user_id: userId }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["follow-info", userId] });
+      queryClient.invalidateQueries({ queryKey: ["posts"] });
+      queryClient.invalidateQueries({ queryKey: ["feed-posts"] });
+    },
+  });
+  if (!info.data?.available) return null;
+  const busy = follow.isPending || unfollow.isPending;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <button
+        type="button"
+        className={info.data.following ? btnGhost : btnPrimary}
+        disabled={busy}
+        onClick={() => (info.data.following ? unfollow.mutate() : follow.mutate())}
+      >
+        {info.data.following ? "Following ✓" : "Follow"}
+      </button>
+      {showCount && (
+        <span className="text-sm text-[var(--dim)]">
+          {info.data.followers} follower{info.data.followers === 1 ? "" : "s"}
+        </span>
+      )}
     </span>
   );
 }
@@ -1097,6 +1148,11 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
         <TesterTitleChip title={recipe.author_title} />
         {recipe.time_minutes ? ` · ${recipe.time_minutes} min` : ""}
       </p>
+      {!recipe.mine && signedIn && (
+        <div className="mt-2">
+          <FollowButton userId={recipe.owner_key} showCount />
+        </div>
+      )}
       {(recipe.keto || recipe.gluten_free) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {recipe.keto && (
@@ -1388,6 +1444,191 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
   );
 }
 
+// ---------- share a menu with a group ----------
+// Pick a group, how much of the menu to share (one meal, a day, a week,
+// a month, or the whole menu), and whether the shopping list travels
+// with it (on by default). The shared list is a snapshot: each item
+// carries the recipe and meal it is for.
+function ShareMenuDialog({
+  from,
+  plans,
+  initialScope,
+  initialPlanId,
+  onClose,
+  onShared,
+}: {
+  from: string;
+  plans: Plan[];
+  initialScope: "meal" | "day" | "week" | "month" | "all";
+  initialPlanId?: number | null;
+  onClose: () => void;
+  onShared: (groupId: number) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [scope, setScope] = useState<"meal" | "day" | "week" | "month" | "all">(initialScope);
+  const [groupId, setGroupId] = useState<number>(0);
+  const [planId, setPlanId] = useState<number | null>(initialPlanId ?? null);
+  const [dayDate, setDayDate] = useState(from);
+  const [weekDate, setWeekDate] = useState(from);
+  const [monthValue, setMonthValue] = useState(from.slice(0, 7));
+  const [includeShopping, setIncludeShopping] = useState(true);
+  const [error, setError] = useState("");
+  const [shared, setShared] = useState<{ groupId: number; itemCount: number } | null>(null);
+  const myGroups = useQuery({ queryKey: ["my-groups"], queryFn: () => api.listMyGroups() });
+  const groups = myGroups.data?.groups ?? [];
+
+  const share = useMutation({
+    mutationFn: () => {
+      let scopeStart: string | null = null;
+      let scopeEnd: string | null = null;
+      let sharePlanId: number | null = null;
+      if (scope === "meal") {
+        const plan = plans.find((p) => p.id === planId);
+        if (!plan) throw new Error("Pick a planned meal to share.");
+        scopeStart = plan.plan_date;
+        scopeEnd = plan.plan_date;
+        sharePlanId = plan.id;
+      } else if (scope === "day") {
+        scopeStart = dayDate;
+        scopeEnd = dayDate;
+      } else if (scope === "week") {
+        scopeStart = mondayOf(weekDate);
+        scopeEnd = addDays(scopeStart, 6);
+      } else if (scope === "month") {
+        const [y, m] = monthValue.split("-").map(Number);
+        scopeStart = `${monthValue}-01`;
+        scopeEnd = fmtDate(new Date(y, (m ?? 1), 0));
+      }
+      return api.shareMenuWithGroup({
+        group_id: groupId,
+        scope,
+        scope_start: scopeStart,
+        scope_end: scopeEnd,
+        plan_id: sharePlanId,
+        include_shopping: includeShopping,
+      });
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["group-shares"] });
+      queryClient.invalidateQueries({ queryKey: ["group-list"] });
+      setShared({ groupId, itemCount: result.item_count });
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : "Couldn't share the menu."),
+  });
+
+  return (
+    <div className="fixed inset-0 z-20 flex items-start justify-center overflow-y-auto bg-black/50 p-4" role="dialog" aria-label="Share menu with a group">
+      <div className="mt-10 w-full max-w-lg rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-lg">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-xl font-bold">Share menu with a group</h2>
+          <button type="button" aria-label="Close" className="px-2 text-[var(--dim)]" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        {shared ? (
+          <div className="mt-4">
+            <p className="leading-relaxed">
+              Shared! {shared.itemCount > 0 ? `${shared.itemCount} shopping items went with it — the group can check them off as they're bought.` : "No shopping items went with it."}
+            </p>
+            <button type="button" className={`${btnPrimary} mt-4`} onClick={() => onShared(shared.groupId)}>
+              Open the group
+            </button>
+          </div>
+        ) : groups.length === 0 ? (
+          <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
+            You're not in any groups yet — create or join one from the Groups tab first, then share a menu
+            with it.
+          </p>
+        ) : (
+          <form
+            className="mt-4 space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setError("");
+              if (!groupId) {
+                setError("Pick a group first.");
+                return;
+              }
+              share.mutate();
+            }}
+          >
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium">Group</span>
+              <select aria-label="Group to share with" value={groupId} onChange={(e) => setGroupId(Number(e.target.value))} className={inputCls}>
+                <option value={0}>Choose a group…</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium">How much of the menu?</span>
+              <select aria-label="Share scope" value={scope} onChange={(e) => setScope(e.target.value as typeof scope)} className={inputCls}>
+                <option value="meal">One meal</option>
+                <option value="day">One day</option>
+                <option value="week">One week</option>
+                <option value="month">One month</option>
+                <option value="all">The whole menu</option>
+              </select>
+            </label>
+            {scope === "meal" && (
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Which meal?</span>
+                <select aria-label="Meal to share" value={planId ?? 0} onChange={(e) => setPlanId(Number(e.target.value) || null)} className={inputCls}>
+                  <option value={0}>Choose a planned meal…</option>
+                  {plans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {prettyDate(p.plan_date)} · {p.meal_label}: {p.recipe_title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {scope === "day" && (
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Which day?</span>
+                <input type="date" aria-label="Day to share" value={dayDate} onChange={(e) => setDayDate(e.target.value)} className={inputCls} />
+              </label>
+            )}
+            {scope === "week" && (
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Which week? (pick any day in it)</span>
+                <input type="date" aria-label="Week to share" value={weekDate} onChange={(e) => setWeekDate(e.target.value)} className={inputCls} />
+              </label>
+            )}
+            {scope === "month" && (
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Which month?</span>
+                <input type="month" aria-label="Month to share" value={monthValue} onChange={(e) => setMonthValue(e.target.value)} className={inputCls} />
+              </label>
+            )}
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={includeShopping}
+                onChange={(e) => setIncludeShopping(e.target.checked)}
+                className="h-5 w-5 accent-[#5f7161]"
+              />
+              Include the shopping list (each item labelled with its recipe and meal)
+            </label>
+            {error && <p className="text-sm text-[var(--accent)]">{error}</p>}
+            <div className="flex gap-2">
+              <button type="submit" className={btnPrimary} disabled={share.isPending}>
+                {share.isPending ? "Sharing…" : "Share menu"}
+              </button>
+              <button type="button" className={btnGhost} onClick={onClose}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ---------- planner ----------
 const MEAL_PRESETS = ["Breakfast", "Lunch", "Dinner", "Dessert", "Snack"];
 
@@ -1413,6 +1654,9 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
   const [customMeal, setCustomMeal] = useState("");
   const [recipeId, setRecipeId] = useState<number>(0);
   const [servings, setServings] = useState(4);
+  // Share dialog: "range" shares the week/month on screen, a plan id
+  // shares one planned meal.
+  const [shareFor, setShareFor] = useState<"range" | number | null>(null);
 
   const addPlan = useMutation({
     mutationFn: () =>
@@ -1475,6 +1719,9 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
           <button type="button" className={btnGhost} onClick={() => go({ kind: "print", mode, from, to })}>
             Print view
           </button>
+          <button type="button" className={btnGhost} onClick={() => setShareFor("range")}>
+            Share with a group
+          </button>
         </div>
       </div>
       <div className="mt-3 flex items-center gap-2">
@@ -1515,6 +1762,9 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
                       <span className="block truncate text-sm font-medium">{p.recipe_title}</span>
                     </button>
                     <span className="text-xs text-[var(--dim)]">×{p.servings}</span>
+                    <button type="button" aria-label={`Share ${p.recipe_title} with a group`} className="px-1 text-xs font-medium text-[var(--accent)]" onClick={() => setShareFor(p.id)}>
+                      Share
+                    </button>
                     <button type="button" aria-label={`Remove ${p.recipe_title} from ${prettyDate(day)}`} className="px-2 text-[var(--dim)]" onClick={() => removePlan.mutate(p.id)}>
                       ✕
                     </button>
@@ -1590,6 +1840,19 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
           );
         })}
       </div>
+      {shareFor !== null && (
+        <ShareMenuDialog
+          from={from}
+          plans={plans.data?.plans ?? []}
+          initialScope={shareFor === "range" ? mode : "meal"}
+          initialPlanId={shareFor === "range" ? null : shareFor}
+          onClose={() => setShareFor(null)}
+          onShared={(groupId) => {
+            setShareFor(null);
+            go({ kind: "group", id: groupId });
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1802,9 +2065,16 @@ function Shopping({ signedIn }: { signedIn: boolean }) {
 }
 
 // ---------- feed ----------
+// Home wall: "Following" shows posts from cooks you follow plus posts
+// from the groups you're in; "Everyone" is the most recent of
+// everything, so you can find new cooks and groups to follow.
 function Feed({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
   const queryClient = useQueryClient();
-  const posts = useQuery({ queryKey: ["posts"], queryFn: () => api.listPosts({ limit: 50 }) });
+  const [mode, setMode] = useState<"following" | "everyone">(signedIn ? "following" : "everyone");
+  const posts = useQuery({
+    queryKey: ["feed-posts", mode],
+    queryFn: () => api.listFeedPosts({ mode, limit: 50 }),
+  });
   const allRecipes = useQuery({ queryKey: ["recipes", "", "All"], queryFn: () => api.listRecipes({ query: "", category: "All" }) });
   const [body, setBody] = useState("");
   const [bodyError, setBodyError] = useState("");
@@ -1818,16 +2088,38 @@ function Feed({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
       setRecipeId(null);
       setPhoto(null);
       queryClient.invalidateQueries({ queryKey: ["posts"] });
+      queryClient.invalidateQueries({ queryKey: ["feed-posts"] });
     },
   });
   const remove = useMutation({
     mutationFn: (pid: number) => api.deletePost({ id: pid }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["posts"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["posts"] });
+      queryClient.invalidateQueries({ queryKey: ["feed-posts"] });
+    },
   });
 
   return (
     <div className="mx-auto max-w-2xl">
       <h1 className="font-display text-2xl font-bold">Community table</h1>
+      <div className="mt-3 flex rounded-lg border border-[var(--border)]" role="group" aria-label="Feed filter">
+        {(["following", "everyone"] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            aria-pressed={mode === m}
+            onClick={() => setMode(m)}
+            className={`flex-1 px-3 py-2 text-sm font-medium capitalize ${mode === m ? "bg-[var(--accent)] text-white" : "bg-[var(--surface)]"}`}
+          >
+            {m === "following" ? "Following" : "Everyone"}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2 text-sm text-[var(--dim)]">
+        {mode === "following"
+          ? "Posts from cooks you follow and groups you're in — your home wall."
+          : "The most recent of everything — browse here to find new cooks and groups to follow."}
+      </p>
       {signedIn ? (
         <form
           className="mt-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4"
@@ -1875,23 +2167,36 @@ function Feed({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
 
       <div className="mt-4 space-y-3">
         {posts.isPending && <p className="text-[var(--dim)]">Loading the table talk…</p>}
+        {mode === "following" && posts.data && !posts.data.available && (
+          <p className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4 text-sm text-[var(--dim)]">
+            Following isn't set up yet — the database update still needs to run. Until then this wall shows
+            the same posts as Everyone.
+          </p>
+        )}
         {posts.data?.posts.length === 0 && (
           <p className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4 text-sm text-[var(--dim)]">
-            No posts yet. Share your first cook, a photo from tonight's dinner, or a question.
+            {mode === "following"
+              ? "Nothing here yet — follow some cooks or join a group, and their posts will show up on this wall. Switch to Everyone to find people to follow."
+              : "No posts yet. Share your first cook, a photo from tonight's dinner, or a question."}
           </p>
         )}
         {posts.data?.posts.map((p: Post) => (
           <article key={p.id} className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="flex items-baseline justify-between">
+            <div className="flex items-baseline justify-between gap-2">
               <span className="font-medium">
                 {p.author_name}
                 <TesterTitleChip title={p.author_title} />
+                {p.group_name && (
+                  <span className="ml-2 rounded-full bg-[var(--space-surface-alt)] px-2 py-0.5 text-xs font-medium text-[var(--dim)]">
+                    in {p.group_name}
+                  </span>
+                )}
               </span>
-              <span className="text-xs text-[var(--dim)]">{new Date(p.created_at).toLocaleDateString()}</span>
+              <span className="shrink-0 text-xs text-[var(--dim)]">{new Date(p.created_at).toLocaleDateString()}</span>
             </div>
             <p className="mt-1 leading-relaxed">{p.body}</p>
             {p.photo_url && <img src={p.photo_url} alt="Post photo" className="mt-2 h-56 w-full rounded-lg object-cover" />}
-            <div className="mt-2 flex items-center justify-between">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               {p.recipe_id !== null && p.recipe_title ? (
                 <button type="button" className="text-sm font-medium text-[var(--accent)]" onClick={() => go({ kind: "recipe", id: p.recipe_id as number })}>
                   🍳 {p.recipe_title}
@@ -1899,11 +2204,14 @@ function Feed({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
               ) : (
                 <span />
               )}
-              {p.mine && (
-                <button type="button" className="text-sm text-[var(--dim)]" onClick={() => remove.mutate(p.id)}>
-                  Delete
-                </button>
-              )}
+              <span className="flex items-center gap-2">
+                {!p.mine && signedIn && <FollowButton userId={p.author_key} />}
+                {p.mine && (
+                  <button type="button" className="text-sm text-[var(--dim)]" onClick={() => remove.mutate(p.id)}>
+                    Delete
+                  </button>
+                )}
+              </span>
             </div>
           </article>
         ))}
@@ -1985,6 +2293,11 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
   const testerStatus = useQuery({
     queryKey: ["tester-status"],
     queryFn: () => api.getMyTesterStatus(),
+    enabled: signedIn,
+  });
+  const followCounts = useQuery({
+    queryKey: ["my-follow-counts"],
+    queryFn: () => api.getMyFollowCounts(),
     enabled: signedIn,
   });
   const [testerSearch, setTesterSearch] = useState("");
@@ -2236,6 +2549,12 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
               </div>
             ))}
           </div>
+          {followCounts.data?.available && (
+            <p className="mt-3 text-center text-sm text-[var(--dim)]">
+              {followCounts.data.followers} follower{followCounts.data.followers === 1 ? "" : "s"} ·{" "}
+              {followCounts.data.following} following
+            </p>
+          )}
           {editing && (
             <form
               className="mt-4 space-y-3 border-t border-[var(--border)] pt-4"
@@ -2533,12 +2852,730 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
   );
 }
 
+// ---------- groups ----------
+function GroupCard({ group, go }: { group: Group; go: (v: View) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => go({ kind: "group", id: group.id })}
+      className="block w-full overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] text-left shadow-sm"
+    >
+      <div className="h-20 bg-[var(--accent2)]">
+        {group.cover_url && <img src={group.cover_url} alt="" className="h-full w-full object-cover" />}
+      </div>
+      <div className="p-3">
+        <div className="flex items-center gap-2">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--space-surface-alt)] font-display text-lg font-bold">
+            {group.avatar_url ? (
+              <img src={group.avatar_url} alt="" className="h-full w-full object-cover" />
+            ) : (
+              group.name.slice(0, 1)
+            )}
+          </div>
+          <div className="min-w-0">
+            <h3 className="font-display truncate text-lg leading-snug font-semibold">{group.name}</h3>
+            <p className="text-xs text-[var(--dim)]">
+              {group.privacy === "public" ? "Public" : "Private"} · {group.member_count} member
+              {group.member_count === 1 ? "" : "s"}
+              {group.my_role ? ` · You're ${group.my_role === "admin" ? "an admin" : "a member"}` : ""}
+            </p>
+          </div>
+        </div>
+        {group.bio && <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-[var(--dim)]">{group.bio}</p>}
+      </div>
+    </button>
+  );
+}
+
+function GroupsView({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
+  const queryClient = useQueryClient();
+  const myGroups = useQuery({ queryKey: ["my-groups"], queryFn: () => api.listMyGroups(), enabled: signedIn });
+  const publicGroups = useQuery({ queryKey: ["public-groups"], queryFn: () => api.listPublicGroups() });
+  const [search, setSearch] = useState("");
+  const found = useQuery({
+    queryKey: ["group-search", search],
+    queryFn: () => api.searchGroups({ query: search }),
+    enabled: search.trim().length > 0,
+  });
+  const [showCreate, setShowCreate] = useState(false);
+  const [name, setName] = useState("");
+  const [bio, setBio] = useState("");
+  const [privacy, setPrivacy] = useState<"private" | "public">("private");
+  const [inviteMode, setInviteMode] = useState<"all" | "admins">("admins");
+  const [editMode, setEditMode] = useState<"all" | "admins">("all");
+  const [avatar, setAvatar] = useState<Photo | null>(null);
+  const [cover, setCover] = useState<Photo | null>(null);
+  const [createError, setCreateError] = useState("");
+  const create = useMutation({
+    mutationFn: () =>
+      api.createGroup({
+        name: name.trim(),
+        bio: bio.trim(),
+        privacy,
+        invite_mode: inviteMode,
+        edit_mode: editMode,
+        ...(avatar ? { avatar } : {}),
+        ...(cover ? { cover } : {}),
+      }),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["my-groups"] });
+      queryClient.invalidateQueries({ queryKey: ["public-groups"] });
+      go({ kind: "group", id: result.id });
+    },
+    onError: (error) => setCreateError(error.message),
+  });
+  const available = (myGroups.data?.available ?? true) && (publicGroups.data?.available ?? true);
+
+  if (!signedIn) return <AuthView onDone={() => go({ kind: "groups" })} />;
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-display text-2xl font-bold">Groups</h1>
+        <button type="button" className={btnPrimary} disabled={!available} onClick={() => setShowCreate(!showCreate)}>
+          {showCreate ? "Close" : "+ Create a group"}
+        </button>
+      </div>
+      <p className="mt-1 text-sm text-[var(--dim)]">
+        Family, roommates, church potluck — a group shares menus and one shopping list, so nothing gets bought
+        twice or missed.
+      </p>
+      {!available && (
+        <p className="mt-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4 text-sm text-[var(--dim)]">
+          Groups aren't set up yet — the database update still needs to run. Check back soon.
+        </p>
+      )}
+
+      {showCreate && available && (
+        <form
+          className="mt-4 space-y-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setCreateError("");
+            create.mutate();
+          }}
+        >
+          <h2 className="font-display text-xl font-semibold">Create a group</h2>
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium">Group name</span>
+            <input maxLength={80} aria-label="Group name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sunday dinner crew" className={inputCls} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium">About the group</span>
+            <textarea maxLength={500} aria-label="Group bio" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="What is this group for?" className={inputCls} />
+          </label>
+          <PhotoPicker label="Group profile photo" photo={avatar} onChange={setAvatar} />
+          <PhotoPicker label="Group cover photo" photo={cover} onChange={setCover} />
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium">Who can see and find this group?</span>
+            <select aria-label="Group privacy" value={privacy} onChange={(e) => setPrivacy(e.target.value as "private" | "public")} className={inputCls}>
+              <option value="private">Private — only members can see it</option>
+              <option value="public">Public — listed, findable, member list visible</option>
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium">Who can add members?</span>
+            <select aria-label="Who can add members" value={inviteMode} onChange={(e) => setInviteMode(e.target.value as "all" | "admins")} className={inputCls}>
+              <option value="admins">Only group admins</option>
+              <option value="all">Any member</option>
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium">Who can add items and change the shared menus and lists?</span>
+            <select aria-label="Who can edit shared menus and lists" value={editMode} onChange={(e) => setEditMode(e.target.value as "all" | "admins")} className={inputCls}>
+              <option value="all">All members</option>
+              <option value="admins">Only group admins</option>
+            </select>
+          </label>
+          {createError && <p className="text-sm text-[var(--accent)]">{createError}</p>}
+          <button type="submit" className={btnPrimary} disabled={!name.trim() || create.isPending}>
+            {create.isPending ? "Creating…" : "Create group"}
+          </button>
+        </form>
+      )}
+
+      <div className="mt-5">
+        <input
+          aria-label="Search public groups"
+          placeholder="Search public groups…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className={inputCls}
+        />
+      </div>
+
+      {search.trim() ? (
+        <section className="mt-4">
+          <h2 className="font-display text-xl font-semibold">Search results</h2>
+          {found.isPending && <p className="mt-2 text-sm text-[var(--dim)]">Searching…</p>}
+          {found.data && found.data.groups.length === 0 && (
+            <p className="mt-2 text-sm text-[var(--dim)]">No public groups match “{search}”.</p>
+          )}
+          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {(found.data?.groups ?? []).map((g) => (
+              <GroupCard key={g.id} group={g} go={go} />
+            ))}
+          </div>
+        </section>
+      ) : (
+        <>
+          <section className="mt-5">
+            <h2 className="font-display text-xl font-semibold">My groups</h2>
+            {myGroups.isPending && <p className="mt-2 text-sm text-[var(--dim)]">Loading your groups…</p>}
+            {myGroups.data && myGroups.data.groups.length === 0 && (
+              <p className="mt-2 text-sm text-[var(--dim)]">
+                You're not in any groups yet — create one above, or join a public group below.
+              </p>
+            )}
+            <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {(myGroups.data?.groups ?? []).map((g) => (
+                <GroupCard key={g.id} group={g} go={go} />
+              ))}
+            </div>
+          </section>
+          <section className="mt-6">
+            <h2 className="font-display text-xl font-semibold">Public groups</h2>
+            {publicGroups.isPending && <p className="mt-2 text-sm text-[var(--dim)]">Loading public groups…</p>}
+            {publicGroups.data && publicGroups.data.groups.length === 0 && (
+              <p className="mt-2 text-sm text-[var(--dim)]">No public groups yet — yours could be the first.</p>
+            )}
+            <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {(publicGroups.data?.groups ?? []).map((g) => (
+                <GroupCard key={g.id} group={g} go={go} />
+              ))}
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Shared shopping list for one group: items carry the recipe and meal
+// they are for, and checking one off marks it bought for the whole
+// group — showing who checked it.
+function GroupListView({ group, myId }: { group: Group; myId: string | null }) {
+  const queryClient = useQueryClient();
+  const items = useQuery({
+    queryKey: ["group-list", group.id],
+    queryFn: () => api.listGroupListItems({ group_id: group.id }),
+  });
+  const [newItem, setNewItem] = useState("");
+  const [newItemError, setNewItemError] = useState("");
+  const canEdit = group.my_role !== null && (group.edit_mode === "all" || group.my_role === "admin");
+  const isAdmin = group.my_role === "admin";
+  const toggle = useMutation({
+    mutationFn: (args: { id: number; checked: boolean }) => api.toggleGroupListItem(args),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["group-list", group.id] }),
+  });
+  const add = useMutation({
+    mutationFn: () => api.addGroupListItem({ group_id: group.id, name: newItem.trim() }),
+    onSuccess: () => {
+      setNewItem("");
+      queryClient.invalidateQueries({ queryKey: ["group-list", group.id] });
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (id: number) => api.removeGroupListItem({ id }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["group-list", group.id] }),
+  });
+  const list = items.data?.items ?? [];
+  const bySection = new Map<string, GroupListItem[]>();
+  for (const item of list) {
+    const arr = bySection.get(item.section) ?? [];
+    arr.push(item);
+    bySection.set(item.section, arr);
+  }
+  const checkedCount = list.filter((i) => i.checked_by !== null).length;
+
+  return (
+    <section className="mt-6 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
+      <h2 className="font-display text-xl font-semibold">Shared shopping list</h2>
+      <p className="mt-1 text-sm text-[var(--dim)]">
+        {list.length === 0
+          ? "Nothing shared yet — share a menu with this group from the planner and its shopping list lands here."
+          : `${checkedCount} of ${list.length} bought · checking an item marks it bought for the whole group.`}
+      </p>
+      {items.isPending && <p className="mt-2 text-sm text-[var(--dim)]">Loading the list…</p>}
+      {[...bySection.entries()].map(([section, sectionItems]) => (
+        <div key={section} className="mt-3">
+          <h3 className="font-display text-base font-semibold text-[var(--accent2)]">{section}</h3>
+          <ul className="mt-1 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+            {sectionItems.map((item) => (
+              <li key={item.id} className="flex items-start gap-3 px-3 py-2.5">
+                <input
+                  type="checkbox"
+                  aria-label={`Got ${item.name}`}
+                  checked={item.checked_by !== null}
+                  onChange={(e) => toggle.mutate({ id: item.id, checked: e.target.checked })}
+                  className="mt-1 h-5 w-5 shrink-0 accent-[#5f7161]"
+                />
+                <div className="min-w-0 flex-1">
+                  <span className={`font-medium ${item.checked_by !== null ? "text-[var(--dim)] line-through" : ""}`}>
+                    {item.name}
+                  </span>
+                  <span className="block truncate text-sm text-[var(--dim)]">
+                    {item.detail}
+                    {item.recipe_title ? ` · for ${item.recipe_title}` : ""}
+                    {item.meal_label ? ` (${item.meal_label}${item.plan_date ? ` · ${prettyDate(item.plan_date)}` : ""})` : ""}
+                  </span>
+                  {item.checked_by !== null && (
+                    <span className="block text-xs text-[var(--accent2)]">
+                      ✓ Bought by {item.checked_by_name ?? "someone"}
+                      {item.checked_at ? ` · ${new Date(item.checked_at).toLocaleDateString()}` : ""}
+                    </span>
+                  )}
+                </div>
+                <span className="text-sm text-[var(--dim)]">~${item.est_price.toFixed(2)}</span>
+                {(isAdmin || item.added_by === myId) && (
+                  <button type="button" aria-label={`Remove ${item.name}`} className="px-1 text-[var(--dim)]" onClick={() => remove.mutate(item.id)}>
+                    ✕
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {canEdit && (
+        <form
+          className="mt-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!newItem.trim()) {
+              setNewItemError("Type the item you want to add first.");
+              return;
+            }
+            setNewItemError("");
+            add.mutate();
+          }}
+        >
+          <div className="flex gap-2">
+            <input maxLength={80} aria-label="Add an item to the group list" placeholder="Add an item to the shared list…" value={newItem} onChange={(e) => setNewItem(e.target.value)} className={inputCls} />
+            <button type="submit" className={btnPrimary} disabled={add.isPending}>
+              Add
+            </button>
+          </div>
+          {newItemError && <p className="mt-1 text-sm text-[var(--accent)]">{newItemError}</p>}
+        </form>
+      )}
+      {!canEdit && list.length > 0 && (
+        <p className="mt-3 text-sm text-[var(--dim)]">Only group admins can add items to this list.</p>
+      )}
+    </section>
+  );
+}
+
+function GroupView({ id, go, signedIn }: { id: number; go: (v: View) => void; signedIn: boolean }) {
+  const queryClient = useQueryClient();
+  const groupQ = useQuery({ queryKey: ["group", id], queryFn: () => api.getGroup({ id }) });
+  const wall = useQuery({ queryKey: ["group-posts", id], queryFn: () => api.listGroupPosts({ group_id: id }) });
+  const shares = useQuery({ queryKey: ["group-shares", id], queryFn: () => api.listGroupShares({ group_id: id }) });
+  const myIdQ = useQuery({
+    queryKey: ["session-user-id"],
+    queryFn: async () => {
+      const { data } = await supabase.auth.getUser();
+      return data.user?.id ?? null;
+    },
+    enabled: signedIn,
+  });
+  const myId = myIdQ.data ?? null;
+  const [body, setBody] = useState("");
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [bodyError, setBodyError] = useState("");
+  const [memberSearch, setMemberSearch] = useState("");
+  const [addError, setAddError] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editBio, setEditBio] = useState("");
+  const [editPrivacy, setEditPrivacy] = useState<"private" | "public">("private");
+  const [editInvite, setEditInvite] = useState<"all" | "admins">("admins");
+  const [editMode, setEditMode] = useState<"all" | "admins">("all");
+  const [editAvatar, setEditAvatar] = useState<Photo | null>(null);
+  const [editCover, setEditCover] = useState<Photo | null>(null);
+
+  const invalidateGroup = () => {
+    queryClient.invalidateQueries({ queryKey: ["group", id] });
+    queryClient.invalidateQueries({ queryKey: ["my-groups"] });
+    queryClient.invalidateQueries({ queryKey: ["public-groups"] });
+  };
+  const createPost = useMutation({
+    mutationFn: () => api.createPost({ body: body.trim(), group_id: id, ...(photo ? { photo } : {}) }),
+    onSuccess: () => {
+      setBody("");
+      setPhoto(null);
+      queryClient.invalidateQueries({ queryKey: ["group-posts", id] });
+      queryClient.invalidateQueries({ queryKey: ["feed-posts"] });
+    },
+  });
+  const deletePost = useMutation({
+    mutationFn: (pid: number) => api.deletePost({ id: pid }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["group-posts", id] }),
+  });
+  const leave = useMutation({
+    mutationFn: () => api.leaveGroup({ group_id: id }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["my-groups"] });
+      go({ kind: "groups" });
+    },
+  });
+  const addMember = useMutation({
+    mutationFn: (userId: string) => api.addGroupMember({ group_id: id, user_id: userId }),
+    onSuccess: () => {
+      setMemberSearch("");
+      setAddError("");
+      invalidateGroup();
+    },
+    onError: (error) => setAddError(error.message),
+  });
+  const removeMember = useMutation({
+    mutationFn: (userId: string) => api.removeGroupMember({ group_id: id, user_id: userId }),
+    onSuccess: invalidateGroup,
+  });
+  const setRole = useMutation({
+    mutationFn: (args: { user_id: string; role: "admin" | "member" }) =>
+      api.setGroupMemberRole({ group_id: id, user_id: args.user_id, role: args.role }),
+    onSuccess: invalidateGroup,
+  });
+  const saveSettings = useMutation({
+    mutationFn: () =>
+      api.updateGroup({
+        id,
+        name: editName.trim(),
+        bio: editBio.trim(),
+        privacy: editPrivacy,
+        invite_mode: editInvite,
+        edit_mode: editMode,
+        ...(editAvatar ? { avatar: editAvatar } : {}),
+        ...(editCover ? { cover: editCover } : {}),
+      }),
+    onSuccess: () => {
+      setEditing(false);
+      setEditAvatar(null);
+      setEditCover(null);
+      invalidateGroup();
+    },
+  });
+  const followed = useQuery({
+    queryKey: ["followed-profiles"],
+    queryFn: () => api.listFollowedProfiles(),
+    enabled: signedIn,
+  });
+  const searchResults = useQuery({
+    queryKey: ["profile-search", memberSearch],
+    queryFn: () => api.searchProfiles({ query: memberSearch }),
+    enabled: memberSearch.trim().length > 0,
+  });
+
+  if (!signedIn) return <AuthView onDone={() => go({ kind: "group", id })} />;
+  if (groupQ.isPending) return <p className="text-[var(--dim)]">Loading the group…</p>;
+  const data = groupQ.data;
+  if (!data) {
+    return (
+      <div>
+        <button type="button" className="mb-3 text-sm font-medium text-[var(--accent)]" onClick={() => go({ kind: "groups" })}>
+          ← All groups
+        </button>
+        <p className="text-[var(--accent)]">
+          That group couldn't be found — it may be private, or groups aren't set up yet.
+        </p>
+      </div>
+    );
+  }
+  const { group, members } = data;
+  const myRole = group.my_role;
+  const isAdmin = myRole === "admin";
+  const isCreator = group.created_by === myId;
+  const canInvite = myRole !== null && (group.invite_mode === "all" || isAdmin);
+  const memberIds = new Set(members.map((m) => m.user_id));
+  // People I follow show first when adding members — the plan's
+  // "follows make search easier" rule.
+  const followedNotMembers = (followed.data?.profiles ?? []).filter((p) => !memberIds.has(p.id));
+  const searchNotMembers = (searchResults.data?.profiles ?? []).filter((p) => !memberIds.has(p.id));
+  const scopeLabel = (s: GroupShare) => {
+    const range =
+      s.scope_start && s.scope_end
+        ? s.scope_start === s.scope_end
+          ? prettyDate(s.scope_start)
+          : `${prettyDate(s.scope_start)} – ${prettyDate(s.scope_end)}`
+        : "";
+    return `${s.scope === "all" ? "Whole menu" : s.scope[0].toUpperCase() + s.scope.slice(1)}${range ? ` · ${range}` : ""}`;
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <button type="button" className="mb-3 text-sm font-medium text-[var(--accent)]" onClick={() => go({ kind: "groups" })}>
+        ← All groups
+      </button>
+      <div className="overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)]">
+        <div className="h-36 bg-[var(--accent2)] sm:h-44">
+          {group.cover_url && <img src={group.cover_url} alt="Group cover" className="h-full w-full object-cover" />}
+        </div>
+        <div className="px-4 pb-4">
+          <div className="-mt-10 flex items-end gap-3">
+            <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-[var(--surface)] bg-[var(--space-surface-alt)] font-display text-2xl font-bold">
+              {group.avatar_url ? (
+                <img src={group.avatar_url} alt={`${group.name} group photo`} className="h-full w-full object-cover" />
+              ) : (
+                group.name.slice(0, 1)
+              )}
+            </div>
+            <div className="min-w-0 flex-1 pb-1">
+              <h1 className="font-display truncate text-2xl font-bold">{group.name}</h1>
+              <p className="text-sm text-[var(--dim)]">
+                {group.privacy === "public" ? "Public group" : "Private group"} · {members.length} member
+                {members.length === 1 ? "" : "s"}
+                {myRole ? ` · You're ${isAdmin ? "an admin" : "a member"}` : ""}
+              </p>
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                className={btnGhost}
+                onClick={() => {
+                  setEditName(group.name);
+                  setEditBio(group.bio);
+                  setEditPrivacy(group.privacy);
+                  setEditInvite(group.invite_mode);
+                  setEditMode(group.edit_mode);
+                  setEditing(!editing);
+                }}
+              >
+                {editing ? "Close" : "Group settings"}
+              </button>
+            )}
+            {myRole && !isCreator && (
+              <button type="button" className={btnGhost} disabled={leave.isPending} onClick={() => leave.mutate()}>
+                Leave group
+              </button>
+            )}
+          </div>
+          {group.bio && <p className="mt-3 leading-relaxed">{group.bio}</p>}
+          {editing && isAdmin && (
+            <form
+              className="mt-4 space-y-3 border-t border-[var(--border)] pt-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveSettings.mutate();
+              }}
+            >
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Group name</span>
+                <input maxLength={80} aria-label="Group name" value={editName} onChange={(e) => setEditName(e.target.value)} className={inputCls} />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">About the group</span>
+                <textarea maxLength={500} aria-label="Group bio" rows={3} value={editBio} onChange={(e) => setEditBio(e.target.value)} className={inputCls} />
+              </label>
+              <PhotoPicker label="Group profile photo" photo={editAvatar} onChange={setEditAvatar} />
+              <PhotoPicker label="Group cover photo" photo={editCover} onChange={setEditCover} />
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Who can see and find this group?</span>
+                <select aria-label="Group privacy" value={editPrivacy} onChange={(e) => setEditPrivacy(e.target.value as "private" | "public")} className={inputCls}>
+                  <option value="private">Private — only members can see it</option>
+                  <option value="public">Public — listed, findable, member list visible</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Who can add members?</span>
+                <select aria-label="Who can add members" value={editInvite} onChange={(e) => setEditInvite(e.target.value as "all" | "admins")} className={inputCls}>
+                  <option value="admins">Only group admins</option>
+                  <option value="all">Any member</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Who can add items and change the shared menus and lists?</span>
+                <select aria-label="Who can edit shared menus and lists" value={editMode} onChange={(e) => setEditMode(e.target.value as "all" | "admins")} className={inputCls}>
+                  <option value="all">All members</option>
+                  <option value="admins">Only group admins</option>
+                </select>
+              </label>
+              <button type="submit" className={btnPrimary} disabled={saveSettings.isPending || !editName.trim()}>
+                Save settings
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+
+      <section className="mt-6 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
+        <h2 className="font-display text-xl font-semibold">Members ({members.length})</h2>
+        <ul className="mt-3 space-y-2">
+          {members.map((m: GroupMember) => (
+            <li key={m.user_id} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] p-3">
+              <span className="flex-1 font-medium">
+                {m.display_name}
+                {m.user_id === group.created_by && <span className="ml-2 text-xs text-[var(--dim)]">Creator</span>}
+                {m.role === "admin" && m.user_id !== group.created_by && (
+                  <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">Admin</span>
+                )}
+                {m.user_id === myId && <span className="ml-2 text-xs text-[var(--dim)]">(you)</span>}
+              </span>
+              {isAdmin && m.user_id !== myId && m.user_id !== group.created_by && (
+                <>
+                  {m.role === "admin" ? (
+                    <button type="button" className={btnGhost} disabled={setRole.isPending} onClick={() => setRole.mutate({ user_id: m.user_id, role: "member" })}>
+                      Remove admin
+                    </button>
+                  ) : (
+                    <button type="button" className={btnGhost} disabled={setRole.isPending} onClick={() => setRole.mutate({ user_id: m.user_id, role: "admin" })}>
+                      Make admin
+                    </button>
+                  )}
+                  <button type="button" className={btnGhost} disabled={removeMember.isPending} onClick={() => removeMember.mutate(m.user_id)}>
+                    Remove
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+        {canInvite && (
+          <div className="mt-4 border-t border-[var(--border)] pt-4">
+            <h3 className="font-display text-base font-semibold">Add members</h3>
+            <p className="mt-1 text-sm text-[var(--dim)]">
+              Search registered cooks by name — cooks you follow are listed first. (Email search isn't
+              available: profiles don't store an email address.)
+            </p>
+            {followedNotMembers.length > 0 && (
+              <>
+                <p className="mt-3 text-sm font-medium">Cooks you follow</p>
+                <ul className="mt-2 space-y-2">
+                  {followedNotMembers.map((p) => (
+                    <li key={p.id} className="flex items-center gap-2 rounded-lg border border-[var(--border)] p-3">
+                      <span className="flex-1 font-medium">{p.display_name}</span>
+                      <button type="button" className={btnPrimary} disabled={addMember.isPending} onClick={() => addMember.mutate(p.id)}>
+                        Add
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            <input
+              value={memberSearch}
+              onChange={(e) => setMemberSearch(e.target.value)}
+              placeholder="Search cooks by name…"
+              className={`${inputCls} mt-3`}
+              aria-label="Search cooks by name"
+            />
+            {searchNotMembers.length > 0 && (
+              <ul className="mt-2 space-y-2">
+                {searchNotMembers.map((p) => (
+                  <li key={p.id} className="flex items-center gap-2 rounded-lg border border-[var(--border)] p-3">
+                    <span className="flex-1 font-medium">{p.display_name}</span>
+                    <button type="button" className={btnPrimary} disabled={addMember.isPending} onClick={() => addMember.mutate(p.id)}>
+                      Add
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {addError && <p className="mt-2 text-sm text-[var(--accent)]">{addError}</p>}
+          </div>
+        )}
+        {!canInvite && myRole && (
+          <p className="mt-3 text-sm text-[var(--dim)]">Only group admins can add members to this group.</p>
+        )}
+      </section>
+
+      {myRole && (
+        <section className="mt-6">
+          <h2 className="font-display text-xl font-semibold">Group wall</h2>
+          <form
+            className="mt-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!body.trim()) {
+                setBodyError("Write something to share first.");
+                return;
+              }
+              setBodyError("");
+              createPost.mutate();
+            }}
+          >
+            <label className="block">
+              <span className="sr-only">Share something with the group</span>
+              <textarea maxLength={1000} aria-label="New group post" rows={3} value={body} onChange={(e) => setBody(e.target.value)} placeholder={`Share something with ${group.name}…`} className={inputCls} />
+            </label>
+            {bodyError && <p className="mt-1 text-sm text-[var(--accent)]">{bodyError}</p>}
+            <div className="mt-2">
+              <PhotoPicker label="Post photo" photo={photo} onChange={setPhoto} />
+            </div>
+            <button type="submit" className={`${btnPrimary} mt-3`} disabled={createPost.isPending}>
+              Post to group
+            </button>
+            <p className="mt-2 text-xs text-[var(--dim)]">
+              Group posts also show up on every member's Following wall.
+            </p>
+          </form>
+          <div className="mt-4 space-y-3">
+            {wall.isPending && <p className="text-[var(--dim)]">Loading the wall…</p>}
+            {wall.data?.posts.length === 0 && (
+              <p className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4 text-sm text-[var(--dim)]">
+                No posts in this group yet — be the first to share.
+              </p>
+            )}
+            {wall.data?.posts.map((p: Post) => (
+              <article key={p.id} className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
+                <div className="flex items-baseline justify-between">
+                  <span className="font-medium">
+                    {p.author_name}
+                    <TesterTitleChip title={p.author_title} />
+                  </span>
+                  <span className="text-xs text-[var(--dim)]">{new Date(p.created_at).toLocaleDateString()}</span>
+                </div>
+                <p className="mt-1 leading-relaxed">{p.body}</p>
+                {p.photo_url && <img src={p.photo_url} alt="Post photo" className="mt-2 h-56 w-full rounded-lg object-cover" />}
+                <div className="mt-2 flex items-center justify-between">
+                  {p.recipe_id !== null && p.recipe_title ? (
+                    <button type="button" className="text-sm font-medium text-[var(--accent)]" onClick={() => go({ kind: "recipe", id: p.recipe_id as number })}>
+                      🍳 {p.recipe_title}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  {p.mine && (
+                    <button type="button" className="text-sm text-[var(--dim)]" onClick={() => deletePost.mutate(p.id)}>
+                      Delete
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {(shares.data?.shares ?? []).length > 0 && (
+        <section className="mt-6 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
+          <h2 className="font-display text-xl font-semibold">Shared menus</h2>
+          <ul className="mt-3 space-y-2">
+            {(shares.data?.shares ?? []).map((s) => (
+              <li key={s.id} className="rounded-lg border border-[var(--border)] p-3 text-sm">
+                <span className="font-medium">{scopeLabel(s)}</span>
+                <span className="block text-[var(--dim)]">
+                  Shared by {s.sharer_name} · {new Date(s.created_at).toLocaleDateString()}
+                  {s.include_shopping ? " · shopping list included" : " · no shopping list"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {myRole && <GroupListView group={group} myId={myId} />}
+    </div>
+  );
+}
+
 // ---------- app shell ----------
 const TABS: { kind: View["kind"]; label: string }[] = [
   { kind: "discover", label: "Discover" },
   { kind: "planner", label: "Planner" },
   { kind: "shopping", label: "Shopping" },
   { kind: "feed", label: "Community" },
+  { kind: "groups", label: "Groups" },
   { kind: "profile", label: "Profile" },
   { kind: "testers", label: "Testers" },
 ];
@@ -2934,6 +3971,8 @@ export function App() {
         {view.kind === "planner" && <Planner go={go} signedIn={session.signedIn} />}
         {view.kind === "shopping" && <Shopping signedIn={session.signedIn} />}
         {view.kind === "feed" && <Feed go={go} signedIn={session.signedIn} />}
+        {view.kind === "groups" && <GroupsView go={go} signedIn={session.signedIn} />}
+        {view.kind === "group" && <GroupView key={view.id} id={view.id} go={go} signedIn={session.signedIn} />}
         {view.kind === "testers" && <Testers signedIn={session.signedIn} go={go} />}
         {view.kind === "profile" && <ProfileView go={go} pro={pro} setPro={setPro} proPreview={proPreview} setProPreview={setProPreview} signedIn={session.signedIn} />}
         {view.kind === "form" && <RecipeForm id={view.id} go={go} signedIn={session.signedIn} />}

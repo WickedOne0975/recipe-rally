@@ -106,6 +106,9 @@ export type Post = {
   recipe_title: string | null;
   photo_url: string | null;
   created_at: string;
+  // Group wall posts (migration 0006): null = community post.
+  group_id: number | null;
+  group_name: string | null;
 };
 
 export type Profile = {
@@ -177,6 +180,76 @@ export type Tester = {
   opted_in_at: string | null;
 };
 
+// ---------- groups & follows (migrations 0003 + 0006) ----------
+// The live database does NOT have these tables yet (migrations 0003 +
+// 0006 still need to run in Supabase). Every read below fails
+// gracefully — empty lists, "not set up yet" — so the rest of the app
+// (Discover, recipes, planner, shopping list, sign-in) keeps working
+// until the tables exist. Writes throw a friendly message instead.
+
+export type Group = {
+  id: number;
+  name: string;
+  bio: string;
+  avatar_url: string | null;
+  cover_url: string | null;
+  created_by: string;
+  privacy: "private" | "public";
+  invite_mode: "all" | "admins";
+  edit_mode: "all" | "admins";
+  created_at: string;
+  member_count: number;
+  my_role: "admin" | "member" | null;
+};
+
+export type GroupMember = {
+  user_id: string;
+  display_name: string;
+  role: "admin" | "member";
+  joined_at: string;
+};
+
+export type GroupShare = {
+  id: number;
+  group_id: number;
+  shared_by: string;
+  sharer_name: string;
+  scope: "meal" | "day" | "week" | "month" | "all";
+  scope_start: string | null;
+  scope_end: string | null;
+  include_shopping: boolean;
+  created_at: string;
+};
+
+export type GroupListItem = {
+  id: number;
+  group_id: number;
+  share_id: number | null;
+  name: string;
+  detail: string;
+  section: string;
+  est_price: number;
+  recipe_title: string | null;
+  meal_label: string | null;
+  plan_date: string | null;
+  checked_by: string | null;
+  checked_by_name: string | null;
+  checked_at: string | null;
+  added_by: string;
+  created_at: string;
+};
+
+export type FollowInfo = {
+  following: boolean;
+  followers: number;
+  following_count: number;
+  // False when the follows table is not set up yet.
+  available: boolean;
+};
+
+export const GROUP_SETUP_MESSAGE =
+  "Groups aren't set up yet — the database update still needs to run. Check back soon.";
+
 // ---------- helpers ----------
 
 type SupabaseRow = Record<string, unknown>;
@@ -246,6 +319,127 @@ async function testerTitles(): Promise<Map<string, string>> {
       .filter((t) => typeof t["title"] === "string" && (t["title"] as string).trim())
       .map((t) => [t["user_id"] as string, t["title"] as string]),
   );
+}
+
+// True when a Supabase error means the table/column does not exist
+// yet — i.e. migrations 0003/0006 have not run. Reads treat this as
+// "empty", writes as "not set up yet", never as a crash.
+function isMissingTable(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return (
+    msg.includes("does not exist") ||
+    msg.includes("PGRST205") ||
+    msg.includes("42P01") ||
+    msg.includes("Could not find the table") ||
+    msg.includes("Could not find the 'group_id' column") ||
+    msg.includes("schema cache")
+  );
+}
+
+function groupFromRow(row: SupabaseRow, myId: string | null, myRole: string | null): Group {
+  return {
+    id: row["id"] as number,
+    name: row["name"] as string,
+    bio: row["bio"] as string,
+    avatar_url: photoUrl(row["avatar_path"] as string | null),
+    cover_url: photoUrl(row["cover_path"] as string | null),
+    created_by: row["created_by"] as string,
+    privacy: row["privacy"] as "private" | "public",
+    invite_mode: row["invite_mode"] as "all" | "admins",
+    edit_mode: row["edit_mode"] as "all" | "admins",
+    created_at: row["created_at"] as string,
+    member_count: 0,
+    my_role: myId !== null && (myRole === "admin" || row["created_by"] === myId) ? "admin" : (myRole as "member" | null),
+  };
+}
+
+// My memberships (group_id -> role), empty when the tables are missing.
+async function myMemberships(): Promise<Map<number, "admin" | "member">> {
+  const myId = await currentUserId();
+  if (!myId) return new Map();
+  const { data, error } = await supabase.from("group_members").select("group_id, role").eq("user_id", myId);
+  if (error) return new Map();
+  return new Map(
+    ((data ?? []) as SupabaseRow[]).map((r) => [r["group_id"] as number, r["role"] as "admin" | "member"]),
+  );
+}
+
+async function memberCounts(groupIds: number[]): Promise<Map<number, number>> {
+  const counts = new Map<number, number>();
+  if (groupIds.length === 0) return counts;
+  const { data, error } = await supabase.from("group_members").select("group_id").in("group_id", groupIds);
+  if (error) return counts;
+  for (const r of (data ?? []) as SupabaseRow[]) {
+    const gid = r["group_id"] as number;
+    counts.set(gid, (counts.get(gid) ?? 0) + 1);
+  }
+  return counts;
+}
+
+async function groupNamesById(groupIds: number[]): Promise<Map<number, string>> {
+  const map = new Map<number, string>();
+  if (groupIds.length === 0) return map;
+  const { data, error } = await supabase.from("groups").select("id, name").in("id", groupIds);
+  if (error) return map;
+  for (const r of (data ?? []) as SupabaseRow[]) map.set(r["id"] as number, r["name"] as string);
+  return map;
+}
+
+// One item per planned recipe ingredient, carrying the recipe and meal
+// it is for — the snapshot a shared menu's shopping list is built from.
+// Unlike getShoppingList (which aggregates across recipes), each row
+// stays tied to its recipe so shoppers buy complete recipe sets.
+async function buildShareItems(args: {
+  from: string;
+  to: string;
+  plan_id?: number | null;
+}): Promise<
+  { name: string; detail: string; section: string; est_price: number; recipe_title: string; meal_label: string; plan_date: string }[]
+> {
+  const myId = await requireUserId();
+  let query = supabase
+    .from("meal_plans")
+    .select("id, plan_date, meal_label, recipe_id, servings")
+    .eq("user_id", myId)
+    .gte("plan_date", args.from)
+    .lte("plan_date", args.to)
+    .order("plan_date", { ascending: true });
+  if (args.plan_id) query = query.eq("id", args.plan_id);
+  const { data: planRows, error: planError } = await query;
+  if (planError) fail(planError.message);
+  const plans = (planRows ?? []) as SupabaseRow[];
+  const recipeIds = [...new Set(plans.map((p) => p["recipe_id"] as number))];
+  const { data: recipeRows, error: recipeError } = await supabase
+    .from("recipes")
+    .select("id, title, servings, ingredients")
+    .in("id", recipeIds.length > 0 ? recipeIds : [0]);
+  if (recipeError) fail(recipeError.message);
+  const recipesById = new Map(
+    ((recipeRows ?? []) as SupabaseRow[]).map((r) => [r["id"] as number, r]),
+  );
+  const items: { name: string; detail: string; section: string; est_price: number; recipe_title: string; meal_label: string; plan_date: string }[] = [];
+  for (const plan of plans) {
+    const recipe = recipesById.get(plan["recipe_id"] as number);
+    if (!recipe) continue;
+    const scale = (plan["servings"] as number) / Math.max(1, recipe["servings"] as number);
+    for (const ing of (recipe["ingredients"] as Ingredient[]) ?? []) {
+      const key = ing.name.trim();
+      if (!key) continue;
+      const { qty, unit } = parseMeasure(ing.measure);
+      const part =
+        qty !== null ? `${Math.round(qty * scale * 100) / 100}${unit ? ` ${unit}` : ""}` : ing.measure;
+      items.push({
+        name: ing.name,
+        detail: part,
+        section: sectionFor(ing.name),
+        est_price: priceFor(ing.name),
+        recipe_title: recipe["title"] as string,
+        meal_label: plan["meal_label"] as string,
+        plan_date: plan["plan_date"] as string,
+      });
+    }
+  }
+  return items;
 }
 
 async function toCard(
@@ -1167,6 +1361,8 @@ export const api = {
     const titles = new Map(
       ((recipes ?? []) as SupabaseRow[]).map((r) => [r["id"] as number, r["title"] as string]),
     );
+    const groupIds = [...new Set(rows.map((p) => p["group_id"] as number | null).filter((x): x is number => x !== null))];
+    const groupNames = await groupNamesById(groupIds);
     const testerTitleMap = await testerTitles();
     return {
       posts: rows.map((p) => ({
@@ -1180,6 +1376,8 @@ export const api = {
         recipe_title: p["recipe_id"] ? (titles.get(p["recipe_id"] as number) ?? null) : null,
         photo_url: photoUrl(p["photo_path"] as string | null),
         created_at: p["created_at"] as string,
+        group_id: (p["group_id"] as number | null) ?? null,
+        group_name: p["group_id"] ? (groupNames.get(p["group_id"] as number) ?? null) : null,
       })),
     };
   },
@@ -1188,28 +1386,35 @@ export const api = {
     body: string;
     recipe_id?: number | null;
     photo?: Photo;
+    // Set to post on a group wall instead of the community table.
+    // Requires membership; the group page only offers it when set up.
+    group_id?: number | null;
   }): Promise<{ id: number }> {
     const parsed = z
       .object({
         body: z.string().min(1).max(1000),
         recipe_id: z.number().int().positive().nullable().default(null),
         photo: photoInput,
+        group_id: z.number().int().positive().nullable().default(null),
       })
       .parse(args);
     const me = await ensureProfile();
     const photoPath = await uploadPhoto(parsed.photo, "posts");
-    const { data, error } = await supabase
-      .from("posts")
-      .insert({
-        author_id: me.id,
-        author_name: me.display_name,
-        body: parsed.body,
-        recipe_id: parsed.recipe_id,
-        photo_path: photoPath,
-      })
-      .select("id")
-      .single();
-    if (error || !data) fail(error?.message ?? "Could not publish the post.");
+    const insert: Record<string, unknown> = {
+      author_id: me.id,
+      author_name: me.display_name,
+      body: parsed.body,
+      recipe_id: parsed.recipe_id,
+      photo_path: photoPath,
+    };
+    // Only send group_id when posting to a group: on a database without
+    // migration 0006 the column does not exist and the insert would fail.
+    if (parsed.group_id !== null) insert["group_id"] = parsed.group_id;
+    const { data, error } = await supabase.from("posts").insert(insert).select("id").single();
+    if (error || !data) {
+      if (parsed.group_id !== null && isMissingTable(error)) fail(GROUP_SETUP_MESSAGE);
+      fail(error?.message ?? "Could not publish the post.");
+    }
     return { id: (data as SupabaseRow)["id"] as number };
   },
 
@@ -1224,6 +1429,669 @@ export const api = {
     if (readError || !row) fail("Post not found.");
     if ((row as SupabaseRow)["author_id"] !== myId) fail("You can only delete your own posts.");
     const { error } = await supabase.from("posts").delete().eq("id", id);
+    if (error) fail(error.message);
+    return { ok: true };
+  },
+
+  // ---------- follows (migration 0003) ----------
+  // Reads fail gracefully (empty / not available) when the follows table
+  // does not exist yet; writes throw the friendly setup message.
+
+  async followUser(args: { user_id: string }): Promise<{ ok: true }> {
+    const parsed = z.object({ user_id: z.string().uuid() }).parse(args);
+    const me = await ensureProfile();
+    if (parsed.user_id === me.id) fail("You can't follow yourself.");
+    const { error } = await supabase
+      .from("follows")
+      .insert({ follower_id: me.id, following_id: parsed.user_id });
+    if (error) {
+      if (isMissingTable(error)) fail("Follows aren't set up yet — the database update still needs to run.");
+      if (error.code === "23505") return { ok: true }; // already following
+      fail(error.message);
+    }
+    return { ok: true };
+  },
+
+  async unfollowUser(args: { user_id: string }): Promise<{ ok: true }> {
+    const parsed = z.object({ user_id: z.string().uuid() }).parse(args);
+    const me = await ensureProfile();
+    const { error } = await supabase
+      .from("follows")
+      .delete()
+      .eq("follower_id", me.id)
+      .eq("following_id", parsed.user_id);
+    if (error) {
+      if (isMissingTable(error)) fail("Follows aren't set up yet — the database update still needs to run.");
+      fail(error.message);
+    }
+    return { ok: true };
+  },
+
+  async getFollowInfo(args: { user_id: string }): Promise<FollowInfo> {
+    const parsed = z.object({ user_id: z.string().uuid() }).parse(args);
+    const myId = await currentUserId();
+    const [followers, followingCount, mine] = await Promise.all([
+      supabase.from("follows").select("id", { count: "exact", head: true }).eq("following_id", parsed.user_id),
+      supabase.from("follows").select("id", { count: "exact", head: true }).eq("follower_id", parsed.user_id),
+      myId
+        ? supabase.from("follows").select("id").eq("follower_id", myId).eq("following_id", parsed.user_id).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+    if (followers.error || followingCount.error || mine.error) {
+      return { following: false, followers: 0, following_count: 0, available: false };
+    }
+    return {
+      following: mine.data !== null,
+      followers: followers.count ?? 0,
+      following_count: followingCount.count ?? 0,
+      available: true,
+    };
+  },
+
+  async getMyFollowCounts(): Promise<{ followers: number; following: number; available: boolean }> {
+    const myId = await currentUserId();
+    if (!myId) return { followers: 0, following: 0, available: false };
+    const [followers, following] = await Promise.all([
+      supabase.from("follows").select("id", { count: "exact", head: true }).eq("following_id", myId),
+      supabase.from("follows").select("id", { count: "exact", head: true }).eq("follower_id", myId),
+    ]);
+    if (followers.error || following.error) return { followers: 0, following: 0, available: false };
+    return { followers: followers.count ?? 0, following: following.count ?? 0, available: true };
+  },
+
+  // Ids of the cooks I follow, plus whether the follows table exists.
+  async listFollowingIds(): Promise<{ ids: string[]; available: boolean }> {
+    const myId = await currentUserId();
+    if (!myId) return { ids: [], available: false };
+    const { data, error } = await supabase.from("follows").select("following_id").eq("follower_id", myId);
+    if (error) return { ids: [], available: false };
+    return { ids: ((data ?? []) as SupabaseRow[]).map((r) => r["following_id"] as string), available: true };
+  },
+
+  // Profiles of the cooks I follow — used to search followed members
+  // first when adding people to a group.
+  async listFollowedProfiles(): Promise<{ profiles: { id: string; display_name: string }[] }> {
+    const { ids, available } = await api.listFollowingIds();
+    if (!available || ids.length === 0) return { profiles: [] };
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("id, display_name")
+      .in("id", ids)
+      .order("display_name", { ascending: true });
+    if (error) return { profiles: [] };
+    return {
+      profiles: ((data ?? []) as SupabaseRow[]).map((p) => ({
+        id: p["id"] as string,
+        display_name: p["display_name"] as string,
+      })),
+    };
+  },
+
+  // ---------- groups (migration 0006) ----------
+
+  async listMyGroups(): Promise<{ groups: Group[]; available: boolean }> {
+    const myId = await currentUserId();
+    if (!myId) return { groups: [], available: false };
+    const memberships = await myMemberships();
+    if (memberships.size === 0) {
+      // Could be no groups, or the tables are missing — check the table.
+      const { error } = await supabase.from("groups").select("id").limit(1);
+      if (error) return { groups: [], available: false };
+      return { groups: [], available: true };
+    }
+    const { data, error } = await supabase
+      .from("groups")
+      .select("*")
+      .in("id", [...memberships.keys()])
+      .order("created_at", { ascending: false });
+    if (error) return { groups: [], available: false };
+    const rows = (data ?? []) as SupabaseRow[];
+    const counts = await memberCounts(rows.map((r) => r["id"] as number));
+    return {
+      groups: rows.map((r) => {
+        const g = groupFromRow(r, myId, memberships.get(r["id"] as number) ?? null);
+        g.member_count = counts.get(g.id) ?? 0;
+        return g;
+      }),
+      available: true,
+    };
+  },
+
+  async listPublicGroups(): Promise<{ groups: Group[]; available: boolean }> {
+    const myId = await currentUserId();
+    const { data, error } = await supabase
+      .from("groups")
+      .select("*")
+      .eq("privacy", "public")
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (error) return { groups: [], available: false };
+    const rows = (data ?? []) as SupabaseRow[];
+    const memberships = await myMemberships();
+    const counts = await memberCounts(rows.map((r) => r["id"] as number));
+    return {
+      groups: rows.map((r) => {
+        const g = groupFromRow(r, myId, memberships.get(r["id"] as number) ?? null);
+        g.member_count = counts.get(g.id) ?? 0;
+        return g;
+      }),
+      available: true,
+    };
+  },
+
+  async searchGroups(args: { query: string }): Promise<{ groups: Group[]; available: boolean }> {
+    const q = z.object({ query: z.string().trim().min(1).max(100) }).parse(args).query;
+    const myId = await currentUserId();
+    const { data, error } = await supabase
+      .from("groups")
+      .select("*")
+      .eq("privacy", "public")
+      .ilike("name", `%${q}%`)
+      .order("name", { ascending: true })
+      .limit(20);
+    if (error) return { groups: [], available: false };
+    const rows = (data ?? []) as SupabaseRow[];
+    const memberships = await myMemberships();
+    const counts = await memberCounts(rows.map((r) => r["id"] as number));
+    return {
+      groups: rows.map((r) => {
+        const g = groupFromRow(r, myId, memberships.get(r["id"] as number) ?? null);
+        g.member_count = counts.get(g.id) ?? 0;
+        return g;
+      }),
+      available: true,
+    };
+  },
+
+  async createGroup(args: {
+    name: string;
+    bio?: string;
+    privacy: "private" | "public";
+    invite_mode: "all" | "admins";
+    edit_mode: "all" | "admins";
+    avatar?: Photo;
+    cover?: Photo;
+  }): Promise<{ id: number }> {
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1).max(80),
+        bio: z.string().trim().max(500).default(""),
+        privacy: z.enum(["private", "public"]),
+        invite_mode: z.enum(["all", "admins"]),
+        edit_mode: z.enum(["all", "admins"]),
+        avatar: photoInput,
+        cover: photoInput,
+      })
+      .parse(args);
+    const me = await ensureProfile();
+    const avatarPath = await uploadPhoto(parsed.avatar, "groups");
+    const coverPath = await uploadPhoto(parsed.cover, "group-covers");
+    const { data, error } = await supabase
+      .from("groups")
+      .insert({
+        name: parsed.name,
+        bio: parsed.bio,
+        avatar_path: avatarPath,
+        cover_path: coverPath,
+        created_by: me.id,
+        privacy: parsed.privacy,
+        invite_mode: parsed.invite_mode,
+        edit_mode: parsed.edit_mode,
+      })
+      .select("id")
+      .single();
+    if (error || !data) {
+      if (isMissingTable(error)) fail(GROUP_SETUP_MESSAGE);
+      fail(error?.message ?? "Could not create the group.");
+    }
+    const groupId = (data as SupabaseRow)["id"] as number;
+    // The creator is the group's first admin.
+    const { error: memberError } = await supabase
+      .from("group_members")
+      .insert({ group_id: groupId, user_id: me.id, role: "admin" });
+    if (memberError) fail(memberError.message);
+    return { id: groupId };
+  },
+
+  async getGroup(args: { id: number }): Promise<{
+    group: Group;
+    members: GroupMember[];
+  } | null> {
+    const { id } = z.object({ id: z.number().int().positive() }).parse(args);
+    const myId = await currentUserId();
+    const { data, error } = await supabase.from("groups").select("*").eq("id", id).single();
+    if (error || !data) return null;
+    const row = data as SupabaseRow;
+    const { data: memberRows, error: memberError } = await supabase
+      .from("group_members")
+      .select("user_id, role, joined_at, profiles(display_name)")
+      .eq("group_id", id)
+      .order("joined_at", { ascending: true });
+    const members: GroupMember[] = memberError
+      ? []
+      : ((memberRows ?? []) as SupabaseRow[]).map((m) => ({
+          user_id: m["user_id"] as string,
+          display_name: ((m["profiles"] as SupabaseRow | null)?.["display_name"] as string) ?? "Unknown cook",
+          role: m["role"] as "admin" | "member",
+          joined_at: m["joined_at"] as string,
+        }));
+    const myRole = members.find((m) => m.user_id === myId)?.role ?? null;
+    const group = groupFromRow(row, myId, myRole);
+    group.member_count = members.length;
+    return { group, members };
+  },
+
+  async updateGroup(args: {
+    id: number;
+    name?: string;
+    bio?: string;
+    privacy?: "private" | "public";
+    invite_mode?: "all" | "admins";
+    edit_mode?: "all" | "admins";
+    avatar?: Photo;
+    cover?: Photo;
+  }): Promise<{ ok: true }> {
+    const parsed = z
+      .object({
+        id: z.number().int().positive(),
+        name: z.string().trim().min(1).max(80).optional(),
+        bio: z.string().trim().max(500).optional(),
+        privacy: z.enum(["private", "public"]).optional(),
+        invite_mode: z.enum(["all", "admins"]).optional(),
+        edit_mode: z.enum(["all", "admins"]).optional(),
+        avatar: photoInput,
+        cover: photoInput,
+      })
+      .parse(args);
+    const patch: Record<string, unknown> = {};
+    if (parsed.name !== undefined) patch["name"] = parsed.name;
+    if (parsed.bio !== undefined) patch["bio"] = parsed.bio;
+    if (parsed.privacy !== undefined) patch["privacy"] = parsed.privacy;
+    if (parsed.invite_mode !== undefined) patch["invite_mode"] = parsed.invite_mode;
+    if (parsed.edit_mode !== undefined) patch["edit_mode"] = parsed.edit_mode;
+    const avatarPath = await uploadPhoto(parsed.avatar, "groups");
+    if (avatarPath) patch["avatar_path"] = avatarPath;
+    const coverPath = await uploadPhoto(parsed.cover, "group-covers");
+    if (coverPath) patch["cover_path"] = coverPath;
+    const { error } = await supabase.from("groups").update(patch).eq("id", parsed.id);
+    if (error) {
+      if (isMissingTable(error)) fail(GROUP_SETUP_MESSAGE);
+      fail(error.message);
+    }
+    return { ok: true };
+  },
+
+  async addGroupMember(args: { group_id: number; user_id: string }): Promise<{ ok: true }> {
+    const parsed = z
+      .object({ group_id: z.number().int().positive(), user_id: z.string().uuid() })
+      .parse(args);
+    const { error } = await supabase
+      .from("group_members")
+      .insert({ group_id: parsed.group_id, user_id: parsed.user_id, role: "member" });
+    if (error) {
+      if (isMissingTable(error)) fail(GROUP_SETUP_MESSAGE);
+      if (error.code === "23505") return { ok: true }; // already a member
+      fail(error.message);
+    }
+    return { ok: true };
+  },
+
+  async removeGroupMember(args: { group_id: number; user_id: string }): Promise<{ ok: true }> {
+    const parsed = z
+      .object({ group_id: z.number().int().positive(), user_id: z.string().uuid() })
+      .parse(args);
+    const { error } = await supabase
+      .from("group_members")
+      .delete()
+      .eq("group_id", parsed.group_id)
+      .eq("user_id", parsed.user_id);
+    if (error) fail(error.message);
+    return { ok: true };
+  },
+
+  async setGroupMemberRole(args: {
+    group_id: number;
+    user_id: string;
+    role: "admin" | "member";
+  }): Promise<{ ok: true }> {
+    const parsed = z
+      .object({
+        group_id: z.number().int().positive(),
+        user_id: z.string().uuid(),
+        role: z.enum(["admin", "member"]),
+      })
+      .parse(args);
+    const { error } = await supabase
+      .from("group_members")
+      .update({ role: parsed.role })
+      .eq("group_id", parsed.group_id)
+      .eq("user_id", parsed.user_id);
+    if (error) fail(error.message);
+    return { ok: true };
+  },
+
+  async leaveGroup(args: { group_id: number }): Promise<{ ok: true }> {
+    const parsed = z.object({ group_id: z.number().int().positive() }).parse(args);
+    const myId = await requireUserId();
+    return api.removeGroupMember({ group_id: parsed.group_id, user_id: myId });
+  },
+
+  // Group wall: posts in this group, newest first.
+  async listGroupPosts(args: { group_id: number; limit?: number }): Promise<{ posts: Post[] }> {
+    const parsed = z
+      .object({ group_id: z.number().int().positive(), limit: z.number().int().positive().max(100).default(50) })
+      .parse(args);
+    const myId = await currentUserId();
+    const { data, error } = await supabase
+      .from("posts")
+      .select("*")
+      .eq("group_id", parsed.group_id)
+      .order("created_at", { ascending: false })
+      .limit(parsed.limit);
+    if (error) return { posts: [] };
+    const rows = (data ?? []) as SupabaseRow[];
+    const recipeIds = [...new Set(rows.map((p) => p["recipe_id"] as number | null).filter((x): x is number => x !== null))];
+    const { data: recipes } = await supabase
+      .from("recipes")
+      .select("id, title")
+      .in("id", recipeIds.length > 0 ? recipeIds : [0]);
+    const titles = new Map(
+      ((recipes ?? []) as SupabaseRow[]).map((r) => [r["id"] as number, r["title"] as string]),
+    );
+    const testerTitleMap = await testerTitles();
+    return {
+      posts: rows.map((p) => ({
+        id: p["id"] as number,
+        author_name: p["author_name"] as string,
+        author_title: testerTitleMap.get(p["author_id"] as string) ?? null,
+        author_key: p["author_id"] as string,
+        mine: myId !== null && p["author_id"] === myId,
+        body: p["body"] as string,
+        recipe_id: p["recipe_id"] as number | null,
+        recipe_title: p["recipe_id"] ? (titles.get(p["recipe_id"] as number) ?? null) : null,
+        photo_url: photoUrl(p["photo_path"] as string | null),
+        created_at: p["created_at"] as string,
+        group_id: (p["group_id"] as number | null) ?? null,
+        group_name: null,
+      })),
+    };
+  },
+
+  // Home wall: posts/recipes from cooks I follow, plus posts from the
+  // groups I'm in (and my own posts). "everyone" is the current
+  // community table — the most recent of everything.
+  async listFeedPosts(args: { mode: "following" | "everyone"; limit?: number }): Promise<{
+    posts: Post[];
+    available: boolean;
+  }> {
+    const parsed = z
+      .object({ mode: z.enum(["following", "everyone"]), limit: z.number().int().positive().max(100).default(50) })
+      .parse(args);
+    if (parsed.mode === "everyone") {
+      const { posts } = await api.listPosts({ limit: parsed.limit });
+      return { posts, available: true };
+    }
+    const myId = await currentUserId();
+    const { ids: followingIds, available } = await api.listFollowingIds();
+    const memberships = await myMemberships();
+    const groupIds = [...memberships.keys()];
+    if (myId === null) return { posts: [], available };
+    const authors = [...new Set([...followingIds, myId])];
+    const authorQuery = supabase
+      .from("posts")
+      .select("*")
+      .in("author_id", authors)
+      .order("created_at", { ascending: false })
+      .limit(parsed.limit);
+    const groupQuery =
+      groupIds.length > 0
+        ? supabase
+            .from("posts")
+            .select("*")
+            .in("group_id", groupIds)
+            .order("created_at", { ascending: false })
+            .limit(parsed.limit)
+        : null;
+    const results = await Promise.all([authorQuery, ...(groupQuery ? [groupQuery] : [])]);
+    const byId = new Map<number, SupabaseRow>();
+    for (const r of results) {
+      if (r.error) {
+        // The posts table predates group_id: a missing column must not
+        // break the feed — fall back to the plain community list.
+        if (isMissingTable(r.error)) {
+          const { posts } = await api.listPosts({ limit: parsed.limit });
+          return { posts, available: false };
+        }
+        continue;
+      }
+      for (const row of (r.data as SupabaseRow[] | null) ?? []) byId.set(row["id"] as number, row);
+    }
+    const rows = [...byId.values()].sort((a, b) =>
+      String(b["created_at"]).localeCompare(String(a["created_at"])),
+    ).slice(0, parsed.limit);
+    const recipeIds = [...new Set(rows.map((p) => p["recipe_id"] as number | null).filter((x): x is number => x !== null))];
+    const { data: recipes } = await supabase
+      .from("recipes")
+      .select("id, title")
+      .in("id", recipeIds.length > 0 ? recipeIds : [0]);
+    const titles = new Map(
+      ((recipes ?? []) as SupabaseRow[]).map((r) => [r["id"] as number, r["title"] as string]),
+    );
+    const gids = [...new Set(rows.map((p) => p["group_id"] as number | null).filter((x): x is number => x !== null))];
+    const groupNames = await groupNamesById(gids);
+    const testerTitleMap = await testerTitles();
+    return {
+      posts: rows.map((p) => ({
+        id: p["id"] as number,
+        author_name: p["author_name"] as string,
+        author_title: testerTitleMap.get(p["author_id"] as string) ?? null,
+        author_key: p["author_id"] as string,
+        mine: myId !== null && p["author_id"] === myId,
+        body: p["body"] as string,
+        recipe_id: p["recipe_id"] as number | null,
+        recipe_title: p["recipe_id"] ? (titles.get(p["recipe_id"] as number) ?? null) : null,
+        photo_url: photoUrl(p["photo_path"] as string | null),
+        created_at: p["created_at"] as string,
+        group_id: (p["group_id"] as number | null) ?? null,
+        group_name: p["group_id"] ? (groupNames.get(p["group_id"] as number) ?? null) : null,
+      })),
+      available,
+    };
+  },
+
+  // ---------- shared menus & shared shopping lists ----------
+
+  // Share a menu with a group. The shopping list travels with it
+  // automatically (include_shopping, on by default): the sharer's
+  // computed list for that scope is snapshotted into group_list_items,
+  // each item carrying the recipe and meal it is for.
+  async shareMenuWithGroup(args: {
+    group_id: number;
+    scope: "meal" | "day" | "week" | "month" | "all";
+    scope_start?: string | null;
+    scope_end?: string | null;
+    plan_id?: number | null;
+    include_shopping?: boolean;
+  }): Promise<{ share_id: number; item_count: number }> {
+    const parsed = z
+      .object({
+        group_id: z.number().int().positive(),
+        scope: z.enum(["meal", "day", "week", "month", "all"]),
+        scope_start: z.string().nullable().default(null),
+        scope_end: z.string().nullable().default(null),
+        plan_id: z.number().int().positive().nullable().default(null),
+        include_shopping: z.boolean().default(true),
+      })
+      .parse(args);
+    const me = await ensureProfile();
+    const { data, error } = await supabase
+      .from("group_shares")
+      .insert({
+        group_id: parsed.group_id,
+        shared_by: me.id,
+        scope: parsed.scope,
+        scope_start: parsed.scope_start,
+        scope_end: parsed.scope_end,
+        plan_id: parsed.plan_id,
+        include_shopping: parsed.include_shopping,
+      })
+      .select("id")
+      .single();
+    if (error || !data) {
+      if (isMissingTable(error)) fail(GROUP_SETUP_MESSAGE);
+      fail(error?.message ?? "Could not share the menu.");
+    }
+    const shareId = (data as SupabaseRow)["id"] as number;
+    let itemCount = 0;
+    if (parsed.include_shopping) {
+      const from = parsed.scope_start ?? "2000-01-01";
+      const to = parsed.scope_end ?? "2100-01-01";
+      const items = await buildShareItems({ from, to, plan_id: parsed.plan_id });
+      if (items.length > 0) {
+        const { error: itemError } = await supabase.from("group_list_items").insert(
+          items.map((item) => ({
+            group_id: parsed.group_id,
+            share_id: shareId,
+            name: item.name,
+            detail: item.detail,
+            section: item.section,
+            est_price: item.est_price,
+            recipe_title: item.recipe_title,
+            meal_label: item.meal_label,
+            plan_date: item.plan_date,
+            added_by: me.id,
+          })),
+        );
+        if (itemError) fail(itemError.message);
+        itemCount = items.length;
+      }
+    }
+    return { share_id: shareId, item_count: itemCount };
+  },
+
+  async listGroupShares(args: { group_id: number }): Promise<{ shares: GroupShare[] }> {
+    const parsed = z.object({ group_id: z.number().int().positive() }).parse(args);
+    const { data, error } = await supabase
+      .from("group_shares")
+      .select("id, group_id, shared_by, scope, scope_start, scope_end, include_shopping, created_at, profiles(display_name)")
+      .eq("group_id", parsed.group_id)
+      .order("created_at", { ascending: false });
+    if (error) return { shares: [] };
+    return {
+      shares: ((data ?? []) as SupabaseRow[]).map((s) => ({
+        id: s["id"] as number,
+        group_id: s["group_id"] as number,
+        shared_by: s["shared_by"] as string,
+        sharer_name: ((s["profiles"] as SupabaseRow | null)?.["display_name"] as string) ?? "A cook",
+        scope: s["scope"] as GroupShare["scope"],
+        scope_start: s["scope_start"] as string | null,
+        scope_end: s["scope_end"] as string | null,
+        include_shopping: s["include_shopping"] as boolean,
+        created_at: s["created_at"] as string,
+      })),
+    };
+  },
+
+  async listGroupListItems(args: { group_id: number; share_id?: number | null }): Promise<{ items: GroupListItem[] }> {
+    const parsed = z
+      .object({ group_id: z.number().int().positive(), share_id: z.number().int().positive().nullable().default(null) })
+      .parse(args);
+    let query = supabase
+      .from("group_list_items")
+      .select("*")
+      .eq("group_id", parsed.group_id)
+      .order("section", { ascending: true })
+      .order("created_at", { ascending: true });
+    if (parsed.share_id !== null) query = query.eq("share_id", parsed.share_id);
+    const { data, error } = await query;
+    if (error) return { items: [] };
+    const rows = (data ?? []) as SupabaseRow[];
+    const checkerIds = [...new Set(rows.map((r) => r["checked_by"] as string | null).filter((x): x is string => x !== null))];
+    const names = new Map<string, string>();
+    if (checkerIds.length > 0) {
+      const { data: profiles } = await supabase.from("profiles").select("id, display_name").in("id", checkerIds);
+      for (const p of (profiles ?? []) as SupabaseRow[]) names.set(p["id"] as string, p["display_name"] as string);
+    }
+    return {
+      items: rows.map((r) => ({
+        id: r["id"] as number,
+        group_id: r["group_id"] as number,
+        share_id: r["share_id"] as number | null,
+        name: r["name"] as string,
+        detail: r["detail"] as string,
+        section: r["section"] as string,
+        est_price: r["est_price"] as number,
+        recipe_title: r["recipe_title"] as string | null,
+        meal_label: r["meal_label"] as string | null,
+        plan_date: r["plan_date"] as string | null,
+        checked_by: r["checked_by"] as string | null,
+        checked_by_name: r["checked_by"] ? (names.get(r["checked_by"] as string) ?? "Someone") : null,
+        checked_at: r["checked_at"] as string | null,
+        added_by: r["added_by"] as string,
+        created_at: r["created_at"] as string,
+      })),
+    };
+  },
+
+  // Shared check-off: one person checking marks it bought for the whole
+  // group, and the list shows who checked it.
+  async toggleGroupListItem(args: { id: number; checked: boolean }): Promise<{ ok: true }> {
+    const parsed = z.object({ id: z.number().int().positive(), checked: z.boolean() }).parse(args);
+    const myId = await requireUserId();
+    const { error } = await supabase
+      .from("group_list_items")
+      .update({
+        checked_by: parsed.checked ? myId : null,
+        checked_at: parsed.checked ? new Date().toISOString() : null,
+      })
+      .eq("id", parsed.id);
+    if (error) fail(error.message);
+    return { ok: true };
+  },
+
+  async addGroupListItem(args: {
+    group_id: number;
+    share_id?: number | null;
+    name: string;
+    recipe_title?: string | null;
+    meal_label?: string | null;
+  }): Promise<{ id: number }> {
+    const parsed = z
+      .object({
+        group_id: z.number().int().positive(),
+        share_id: z.number().int().positive().nullable().default(null),
+        name: z.string().trim().min(1).max(80),
+        recipe_title: z.string().trim().max(120).nullable().default(null),
+        meal_label: z.string().trim().max(40).nullable().default(null),
+      })
+      .parse(args);
+    const me = await ensureProfile();
+    const { data, error } = await supabase
+      .from("group_list_items")
+      .insert({
+        group_id: parsed.group_id,
+        share_id: parsed.share_id,
+        name: parsed.name,
+        detail: "Added by a member",
+        section: sectionFor(parsed.name),
+        est_price: priceFor(parsed.name),
+        recipe_title: parsed.recipe_title,
+        meal_label: parsed.meal_label,
+        added_by: me.id,
+      })
+      .select("id")
+      .single();
+    if (error || !data) {
+      if (isMissingTable(error)) fail(GROUP_SETUP_MESSAGE);
+      fail(error?.message ?? "Could not add the item.");
+    }
+    return { id: (data as SupabaseRow)["id"] as number };
+  },
+
+  async removeGroupListItem(args: { id: number }): Promise<{ ok: true }> {
+    const { id } = z.object({ id: z.number().int().positive() }).parse(args);
+    await requireUserId();
+    const { error } = await supabase.from("group_list_items").delete().eq("id", id);
     if (error) fail(error.message);
     return { ok: true };
   },
