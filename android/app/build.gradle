@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId "com.reciperally.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 2
-        versionName "1.0.1"
+        versionCode 3
+        versionName "1.0.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -24,7 +24,11 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled true
+            // Minification OFF (1.0.2): the 1.0.1 release build crashed on
+            // launch for the first tester, and the shrink step is a suspect
+            // until the crash is explained. Re-enable only with proper
+            // -keep rules in proguard-rules.pro and a device test first.
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

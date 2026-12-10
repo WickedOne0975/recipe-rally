@@ -9,6 +9,7 @@ import {
   type Profile,
   type RecipeCard,
   type ShoppingData,
+  type Tester,
 } from "./api";
 import { downscalePhoto } from "./lib/photos";
 import { hideBannerAd, initAds, removeBannerAd, showBannerAd } from "./lib/ads";
@@ -630,6 +631,165 @@ function TesterTitleChip({ title }: { title: string | null }) {
     <span className="ml-1 inline-block rounded-full border border-amber-500/60 bg-amber-100 px-2 py-0.5 align-middle text-[11px] font-bold whitespace-nowrap text-amber-800">
       {title}
     </span>
+  );
+}
+
+// One tester row in the owner's Profile tester list: their email, and
+// the three steps James tracks for each tester — on the Google Play
+// list, emailed the opt-in link, opted in. A finished step shows as a
+// done state and its button goes away, so the list only shows what is
+// left to do.
+function TesterRow({ t }: { t: Tester }) {
+  const queryClient = useQueryClient();
+  const [email, setEmail] = useState(t.email ?? "");
+  const [copied, setCopied] = useState(false);
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["testers"] });
+  const setEmailMut = useMutation({
+    mutationFn: () => api.setTesterEmail({ user_id: t.user_id, email }),
+    onSuccess: invalidate,
+  });
+  const googleAddedMut = useMutation({
+    mutationFn: () => api.markTesterGoogleAdded({ user_id: t.user_id }),
+    onSuccess: invalidate,
+  });
+  const emailSentMut = useMutation({
+    mutationFn: () => api.markTesterEmailSent({ user_id: t.user_id }),
+    onSuccess: invalidate,
+  });
+  const optedInMut = useMutation({
+    mutationFn: (opted_in: boolean) => api.markTesterOptedIn({ user_id: t.user_id, opted_in }),
+    onSuccess: invalidate,
+  });
+  const revokeMut = useMutation({
+    mutationFn: () => api.revokeTester({ user_id: t.user_id }),
+    onSuccess: invalidate,
+  });
+
+  const emailChanged = email.trim() !== (t.email ?? "");
+  const fmtDate = (iso: string) => new Date(iso).toLocaleDateString();
+  const optinMailto = () => {
+    const subject = "You're on the Recipe Rally test list — one tap to join";
+    const body = [
+      `Hi ${t.display_name},`,
+      "",
+      `You're on the Recipe Rally closed test list on Google Play. To join the test, tap this link while signed in to Google Play as ${t.email ?? ""}:`,
+      "",
+      TESTER_OPTIN_URL,
+      "",
+      "Then tap \"Become a tester\" and install the app. Once you're in, the Testers page on reciperally.com has the test build and tools.",
+      "",
+      "Thanks for helping test Recipe Rally before launch!",
+      "",
+      "— James",
+    ].join("\n");
+    return `mailto:${t.email ?? ""}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  };
+  const addToGoogle = async () => {
+    if (t.email) {
+      try {
+        await navigator.clipboard.writeText(t.email);
+        setCopied(true);
+      } catch {
+        // Clipboard unavailable — the email is shown in the row to copy by hand.
+      }
+    }
+    window.open(PLAY_TESTERS_URL, "_blank", "noreferrer");
+  };
+
+  return (
+    <li className="rounded-lg border border-[var(--border)] p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex-1 font-medium">
+          {t.display_name}
+          <TesterTitleChip title={t.title} />
+        </span>
+        <span className="text-xs text-[var(--dim)]">since {fmtDate(t.granted_at)}</span>
+        <button type="button" className={btnGhost} disabled={revokeMut.isPending} onClick={() => revokeMut.mutate()}>
+          Remove
+        </button>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="Tester email…"
+          aria-label={`Email for ${t.display_name}`}
+          className={`${inputCls} min-w-0 flex-1`}
+        />
+        <button
+          type="button"
+          className={btnGhost}
+          disabled={!emailChanged || setEmailMut.isPending}
+          onClick={() => setEmailMut.mutate()}
+        >
+          Save email
+        </button>
+      </div>
+      {!t.email && (
+        <p className="mt-1 text-xs text-[var(--dim)]">Add their email first — the Google and email buttons need it.</p>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+        {t.google_added_at ? (
+          <span className="text-[var(--accent)]">✓ On Google list · {fmtDate(t.google_added_at)}</span>
+        ) : (
+          <>
+            <button type="button" className={btnPrimary} disabled={!t.email} onClick={addToGoogle}>
+              Add to Google
+            </button>
+            <button
+              type="button"
+              className={btnGhost}
+              disabled={googleAddedMut.isPending}
+              onClick={() => googleAddedMut.mutate()}
+            >
+              Mark added
+            </button>
+          </>
+        )}
+        {t.optin_email_sent_at ? (
+          <span className="text-[var(--accent)]">✓ Email sent · {fmtDate(t.optin_email_sent_at)}</span>
+        ) : (
+          <>
+            <a
+              href={optinMailto()}
+              className={t.email ? btnPrimary : `${btnPrimary} pointer-events-none opacity-50`}
+              aria-disabled={!t.email}
+            >
+              Email opt-in link
+            </a>
+            <button
+              type="button"
+              className={btnGhost}
+              disabled={emailSentMut.isPending}
+              onClick={() => emailSentMut.mutate()}
+            >
+              Mark as sent
+            </button>
+          </>
+        )}
+        {t.opted_in_at ? (
+          <button type="button" className={btnGhost} onClick={() => optedInMut.mutate(false)}>
+            ✓ Opted in · {fmtDate(t.opted_in_at)} (undo)
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={btnGhost}
+            disabled={optedInMut.isPending}
+            onClick={() => optedInMut.mutate(true)}
+          >
+            Mark opted in
+          </button>
+        )}
+      </div>
+      {copied && <p className="mt-1 text-xs text-[var(--dim)]">Email copied — paste it into the Play Console list.</p>}
+      {!t.google_added_at && (
+        <p className="mt-1 text-xs text-[var(--dim)]">
+          “Add to Google” opens Play Console and copies their email. Google only lets an app add whole Google
+          Groups, so the list itself is a paste-and-save there — then tap “Mark added”.
+        </p>
+      )}
+    </li>
   );
 }
 
@@ -1822,10 +1982,6 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
     mutationFn: (args: { id: number }) => api.declineTesterRequest(args),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tester-requests"] }),
   });
-  const revokeTester = useMutation({
-    mutationFn: (args: { user_id: string }) => api.revokeTester(args),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["testers"] }),
-  });
   const testerStatus = useQuery({
     queryKey: ["tester-status"],
     queryFn: () => api.getMyTesterStatus(),
@@ -1941,21 +2097,7 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
           ) : (
             <ul className="mt-2 space-y-2">
               {(testers.data?.testers ?? []).map((t) => (
-                <li key={t.user_id} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] p-3">
-                  <span className="flex-1 font-medium">
-                    {t.display_name}
-                    <TesterTitleChip title={t.title} />
-                  </span>
-                  <span className="text-xs text-[var(--dim)]">since {new Date(t.granted_at).toLocaleDateString()}</span>
-                  <button
-                    type="button"
-                    className={btnGhost}
-                    disabled={revokeTester.isPending}
-                    onClick={() => revokeTester.mutate({ user_id: t.user_id })}
-                  >
-                    Remove
-                  </button>
-                </li>
+                <TesterRow key={t.user_id} t={t} />
               ))}
             </ul>
           )}
@@ -1970,19 +2112,29 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
           />
           {profileSearch.data && profileSearch.data.profiles.length > 0 && (
             <ul className="mt-2 space-y-2">
-              {profileSearch.data.profiles.map((p) => (
-                <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] p-3">
-                  <span className="flex-1 font-medium">{p.display_name}</span>
-                  <button
-                    type="button"
-                    className={btnPrimary}
-                    disabled={grantTester.isPending}
-                    onClick={() => grantTester.mutate({ user_id: p.id })}
+              {profileSearch.data.profiles.map((p) => {
+                const alreadyTester = (testers.data?.testers ?? []).some((x) => x.user_id === p.id);
+                return (
+                  <li
+                    key={p.id}
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] p-3"
                   >
-                    Make tester
-                  </button>
-                </li>
-              ))}
+                    <span className="flex-1 font-medium">{p.display_name}</span>
+                    {alreadyTester ? (
+                      <span className="text-sm text-[var(--accent)]">Already a tester ✓</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className={btnPrimary}
+                        disabled={grantTester.isPending}
+                        onClick={() => grantTester.mutate({ user_id: p.id })}
+                      >
+                        Make tester
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
@@ -2393,6 +2545,13 @@ const TABS: { kind: View["kind"]; label: string }[] = [
 
 // Google Play closed-test opt-in link for the Android app.
 const TESTER_OPTIN_URL = "https://play.google.com/apps/testing/com.reciperally.app";
+
+// Play Console page for the closed-test tester list (same track as the
+// opt-in link). "Add to Google" opens this — Google only lets an app add
+// whole Google Groups to a test list, not individual emails, so the list
+// itself is a paste-and-save in Play Console.
+const PLAY_TESTERS_URL =
+  "https://play.google.com/console/u/0/developers/8614278192129800411/app/4972209594888765617/tracks/4701047915371175875?tab=testers";
 
 // Invite link for the testers' Discord server. Fill this in once the
 // Recipe Rally Discord is made.

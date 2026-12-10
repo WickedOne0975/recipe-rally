@@ -169,6 +169,12 @@ export type Tester = {
   display_name: string;
   title: string | null;
   granted_at: string;
+  // Tester checklist (migration 0005): the email to reach them, and
+  // when each step was done. Null means not done yet.
+  email: string | null;
+  google_added_at: string | null;
+  optin_email_sent_at: string | null;
+  opted_in_at: string | null;
 };
 
 // ---------- helpers ----------
@@ -763,7 +769,7 @@ export const api = {
   async listTesters(): Promise<{ testers: Tester[] }> {
     const { data, error } = await supabase
       .from("tester_profiles")
-      .select("user_id, title, granted_at, profiles(display_name)")
+      .select("user_id, title, granted_at, email, google_added_at, optin_email_sent_at, opted_in_at, profiles(display_name)")
       .order("granted_at", { ascending: false });
     if (error) fail(error.message);
     const testers: Tester[] = ((data ?? []) as SupabaseRow[]).map((t) => ({
@@ -771,17 +777,77 @@ export const api = {
       display_name: ((t["profiles"] as SupabaseRow | null)?.["display_name"] as string) ?? "Unknown cook",
       title: (t["title"] as string | null) ?? null,
       granted_at: t["granted_at"] as string,
+      email: (t["email"] as string | null) ?? null,
+      google_added_at: (t["google_added_at"] as string | null) ?? null,
+      optin_email_sent_at: (t["optin_email_sent_at"] as string | null) ?? null,
+      opted_in_at: (t["opted_in_at"] as string | null) ?? null,
     }));
     return { testers };
+  },
+
+  // Owner records a tester's email (used for the Google list and the
+  // opt-in email). Empty string clears it.
+  async setTesterEmail(args: { user_id: string; email: string }): Promise<{ ok: true }> {
+    const parsed = z.object({ user_id: z.string().uuid(), email: z.string().trim().max(200) }).parse(args);
+    const { error } = await supabase
+      .from("tester_profiles")
+      .update({ email: parsed.email || null })
+      .eq("user_id", parsed.user_id);
+    if (error) fail(error.message);
+    return { ok: true };
+  },
+
+  // Owner marks a tester as added to the Google Play closed-test list.
+  // Google's API only accepts Google Groups for testers, so the site
+  // cannot add an individual email itself — the owner adds them in Play
+  // Console and taps this to record it.
+  async markTesterGoogleAdded(args: { user_id: string }): Promise<{ ok: true }> {
+    const parsed = z.object({ user_id: z.string().uuid() }).parse(args);
+    const { error } = await supabase
+      .from("tester_profiles")
+      .update({ google_added_at: new Date().toISOString() })
+      .eq("user_id", parsed.user_id);
+    if (error) fail(error.message);
+    return { ok: true };
+  },
+
+  // Owner marks the opt-in email as sent to a tester.
+  async markTesterEmailSent(args: { user_id: string }): Promise<{ ok: true }> {
+    const parsed = z.object({ user_id: z.string().uuid() }).parse(args);
+    const { error } = await supabase
+      .from("tester_profiles")
+      .update({ optin_email_sent_at: new Date().toISOString() })
+      .eq("user_id", parsed.user_id);
+    if (error) fail(error.message);
+    return { ok: true };
+  },
+
+  // Owner marks a tester as opted in on Google Play (or clears it).
+  async markTesterOptedIn(args: { user_id: string; opted_in: boolean }): Promise<{ ok: true }> {
+    const parsed = z.object({ user_id: z.string().uuid(), opted_in: z.boolean() }).parse(args);
+    const { error } = await supabase
+      .from("tester_profiles")
+      .update({ opted_in_at: parsed.opted_in ? new Date().toISOString() : null })
+      .eq("user_id", parsed.user_id);
+    if (error) fail(error.message);
+    return { ok: true };
   },
 
   async approveTesterRequest(args: { id: number; user_id: string }): Promise<{ ok: true }> {
     const parsed = z
       .object({ id: z.number().int().positive(), user_id: z.string().uuid() })
       .parse(args);
+    // Carry the email from the application into the tester row so the
+    // owner can use it for the Google list and the opt-in email.
+    const { data: reqRow } = await supabase
+      .from("tester_requests")
+      .select("email")
+      .eq("id", parsed.id)
+      .maybeSingle();
+    const reqEmail = ((reqRow as SupabaseRow | null)?.["email"] as string | null) ?? null;
     const { error: grantError } = await supabase
       .from("tester_profiles")
-      .insert({ user_id: parsed.user_id });
+      .insert({ user_id: parsed.user_id, email: reqEmail || null });
     if (grantError) fail(grantError.message);
     const { error } = await supabase
       .from("tester_requests")
