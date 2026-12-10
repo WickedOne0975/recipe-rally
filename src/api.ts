@@ -1039,9 +1039,13 @@ export const api = {
       .eq("id", parsed.id)
       .maybeSingle();
     const reqEmail = ((reqRow as SupabaseRow | null)?.["email"] as string | null) ?? null;
+    // Idempotent: the cook may already be a tester (added directly before
+    // the owner saw the request). A plain insert would fail on the duplicate
+    // user_id and leave the request stuck as pending forever, so an existing
+    // tester row is left untouched and the request is still approved.
     const { error: grantError } = await supabase
       .from("tester_profiles")
-      .insert({ user_id: parsed.user_id, email: reqEmail || null });
+      .upsert({ user_id: parsed.user_id, email: reqEmail || null }, { onConflict: "user_id", ignoreDuplicates: true });
     if (grantError) fail(grantError.message);
     const { error } = await supabase
       .from("tester_requests")
