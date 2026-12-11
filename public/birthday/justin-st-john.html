@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Happy Birthday Justin St. John | Sign the card</title>
+<meta name="description" content="Sign Justin St. John's birthday card — leave a birthday message for him, and read what everyone else wrote.">
+<meta property="og:title" content="Happy Birthday Justin St. John">
+<meta property="og:description" content="Sign Justin's birthday card — leave a message for him, and read what everyone else wrote.">
+<meta property="og:image" content="https://reciperally.com/birthday/card.webp">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #fff7ed; color: #292524; line-height: 1.5; }
+  main { max-width: 620px; margin: 0 auto; padding: 20px 16px 48px; }
+  .card-img { width: 100%; border-radius: 16px; display: block; box-shadow: 0 4px 24px rgba(0,0,0,.18); }
+  h1 { font-size: 28px; margin: 20px 0 4px; text-align: center; }
+  .sub { text-align: center; color: #78716c; margin: 0 0 24px; }
+  form { background: #fff; border: 1px solid #fde68a; border-radius: 16px; padding: 18px; box-shadow: 0 2px 12px rgba(0,0,0,.06); }
+  label { display: block; font-weight: 600; margin: 0 0 4px; }
+  input, textarea { width: 100%; padding: 10px 12px; border: 1px solid #d6d3d1; border-radius: 10px; font: inherit; margin-bottom: 12px; }
+  textarea { min-height: 90px; resize: vertical; }
+  button { width: 100%; padding: 12px; border: 0; border-radius: 999px; background: #ea580c; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+  button:disabled { background: #d6d3d1; cursor: default; }
+  .status { text-align: center; margin: 10px 0 0; min-height: 22px; color: #78716c; }
+  .status.ok { color: #15803d; }
+  .status.err { color: #b91c1c; }
+  h2 { font-size: 20px; margin: 32px 0 4px; }
+  .count { color: #78716c; margin: 0 0 16px; }
+  .sig { background: #fff; border: 1px solid #fde68a; border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+  .sig .who { font-weight: 700; }
+  .sig .when { color: #a8a29e; font-size: 13px; margin-left: 6px; }
+  .sig p { margin: 6px 0 0; white-space: pre-wrap; word-wrap: break-word; }
+  .empty { text-align: center; color: #78716c; padding: 24px 0; }
+  .setup-note { background: #fef3c7; border: 1px solid #fcd34d; border-radius: 12px; padding: 14px 16px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <img class="card-img" src="card.webp" alt="Happy Birthday Justin St. John birthday card">
+  <h1>Happy Birthday, Justin!</h1>
+  <p class="sub">Sign the card below — leave a birthday message for Justin, and read what everyone else wrote.</p>
+
+  <form id="sign-form">
+    <label for="name">Your name</label>
+    <input id="name" maxlength="100" required placeholder="e.g. James">
+    <label for="message">Your birthday message</label>
+    <textarea id="message" maxlength="1000" required placeholder="Write Justin a birthday wish..."></textarea>
+    <button type="submit" id="sign-btn">Sign the card</button>
+    <p class="status" id="form-status"></p>
+  </form>
+
+  <h2>Messages for Justin</h2>
+  <p class="count" id="sig-count"></p>
+  <div id="setup-note" class="setup-note" hidden>The guestbook is being set up — please check back in a little while.</div>
+  <div id="sig-list"></div>
+</main>
+<script>
+(function () {
+  var SUPABASE_URL = "https://rdmfsgfaagrguxrjohvl.supabase.co";
+  var SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJkbWZzZ2ZhYWdyZ3V4cmpvaHZsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2OTYyMTMsImV4cCI6MjExMTI3MjIxM30.Y2gVRLs-60PKiagaGFqsMCv6FVcLvV_TYHxrF_vcpjg";
+  var CARD_SLUG = "justin-st-john";
+  var cardId = null;
+
+  var listEl = document.getElementById("sig-list");
+  var countEl = document.getElementById("sig-count");
+  var statusEl = document.getElementById("form-status");
+  var setupEl = document.getElementById("setup-note");
+  var form = document.getElementById("sign-form");
+  var btn = document.getElementById("sign-btn");
+
+  function headers() {
+    return { "apikey": SUPABASE_KEY, "Authorization": "Bearer " + SUPABASE_KEY, "Content-Type": "application/json" };
+  }
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function when(iso) {
+    try { return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }); }
+    catch (e) { return ""; }
+  }
+
+  function loadSignatures() {
+    if (!cardId) return;
+    fetch(SUPABASE_URL + "/rest/v1/birthday_signatures?card_id=eq." + cardId + "&order=created_at.desc&limit=200", { headers: headers() })
+      .then(function (r) { if (!r.ok) throw new Error("load failed"); return r.json(); })
+      .then(function (rows) {
+        setupEl.hidden = true;
+        countEl.textContent = rows.length === 0 ? "No messages yet — be the first to sign!" :
+          rows.length + (rows.length === 1 ? " message" : " messages") + " so far";
+        if (rows.length === 0) {
+          listEl.innerHTML = '<p class="empty">No one has signed yet. Your message could be the first one Justin reads.</p>';
+          return;
+        }
+        listEl.innerHTML = rows.map(function (row) {
+          return '<div class="sig"><span class="who">' + esc(row.signer_name) + '</span>' +
+            '<span class="when">' + esc(when(row.created_at)) + '</span>' +
+            '<p>' + esc(row.message) + '</p></div>';
+        }).join("");
+      })
+      .catch(function () {
+        setupEl.hidden = false;
+        countEl.textContent = "";
+        listEl.innerHTML = "";
+      });
+  }
+
+  fetch(SUPABASE_URL + "/rest/v1/birthday_cards?slug=eq." + CARD_SLUG + "&select=id", { headers: headers() })
+    .then(function (r) { if (!r.ok) throw new Error("card not ready"); return r.json(); })
+    .then(function (rows) {
+      if (!rows || !rows.length) throw new Error("card not ready");
+      cardId = rows[0].id;
+      loadSignatures();
+    })
+    .catch(function () {
+      setupEl.hidden = false;
+      btn.disabled = true;
+      statusEl.textContent = "The guestbook is still being set up — try again in a little while.";
+    });
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (!cardId) return;
+    var name = document.getElementById("name").value.trim();
+    var message = document.getElementById("message").value.trim();
+    if (!name || !message) return;
+    btn.disabled = true;
+    statusEl.className = "status";
+    statusEl.textContent = "Signing...";
+    fetch(SUPABASE_URL + "/rest/v1/birthday_signatures", {
+      method: "POST",
+      headers: Object.assign(headers(), { "Prefer": "return=representation" }),
+      body: JSON.stringify({ card_id: cardId, signer_name: name, message: message })
+    })
+      .then(function (r) { if (!r.ok) throw new Error("sign failed"); return r.json(); })
+      .then(function () {
+        statusEl.className = "status ok";
+        statusEl.textContent = "Signed! Thanks — your message is on the card now.";
+        form.reset();
+        loadSignatures();
+      })
+      .catch(function () {
+        statusEl.className = "status err";
+        statusEl.textContent = "That didn't go through — please try again.";
+      })
+      .finally(function () { btn.disabled = false; });
+  });
+})();
+</script>
+</body>
+</html>
