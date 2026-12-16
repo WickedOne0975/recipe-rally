@@ -39,6 +39,11 @@ export type RecipeCard = {
   owner_key: string;
   author_name: string;
   author_title: string | null;
+  // True for recipes owned by the community profile (the imported
+  // Wikibooks/TheMealDB library). The UI shows those as "Added by Hempy,
+  // Recipe Rally AI — under guidance of James Killion" with the original
+  // source credited, instead of the community profile's display name.
+  imported: boolean;
   avg_rating: number | null;
   review_count: number;
   mine: boolean;
@@ -464,6 +469,7 @@ async function toCard(
     owner_key: row["owner_id"] as string,
     author_name: authorName,
     author_title: authorTitle,
+    imported: row["owner_id"] === COMMUNITY_ID,
     avg_rating: avg,
     review_count: r?.count ?? 0,
     mine: myId !== null && row["owner_id"] === myId,

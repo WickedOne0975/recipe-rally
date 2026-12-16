@@ -916,6 +916,18 @@ function TesterRow({ t }: { t: Tester }) {
   );
 }
 
+// Imported library recipes (owned by the community profile) are credited
+// to Hempy, who imported them, with the original source named alongside —
+// the Wikibooks recipes are CC BY-SA, so that source credit must stay.
+// Real cooks' recipes keep showing their own name (see recipe.imported).
+const IMPORTED_ADDED_BY = "Added by Hempy, Recipe Rally AI — under guidance of James Killion";
+
+function sourceLabel(source: string): string {
+  if (source === "wikibooks") return "Wikibooks Cookbook";
+  if (source === "themealdb") return "TheMealDB";
+  return source;
+}
+
 function RecipeCardView({ recipe, onOpen }: { recipe: RecipeCard; onOpen: () => void }) {
   return (
     <button
@@ -959,11 +971,18 @@ function RecipeCardView({ recipe, onOpen }: { recipe: RecipeCard; onOpen: () => 
           ) : (
             <span className="text-sm text-[var(--dim)]">No ratings yet</span>
           )}
-          <span className="text-xs text-[var(--dim)]">
-            by {recipe.author_name}
-            <TesterTitleChip title={recipe.author_title} />
-          </span>
+          {!recipe.imported && (
+            <span className="text-xs text-[var(--dim)]">
+              by {recipe.author_name}
+              <TesterTitleChip title={recipe.author_title} />
+            </span>
+          )}
         </div>
+        {recipe.imported && (
+          <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
+            {IMPORTED_ADDED_BY} · Source: {sourceLabel(recipe.source)}
+          </p>
+        )}
       </div>
     </button>
   );
@@ -1261,11 +1280,18 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
       <h1 className="font-display mt-4 text-3xl font-bold">{recipe.title}</h1>
       <p className="mt-1 text-[var(--dim)]">
         {recipe.category}
-        {recipe.area ? ` · ${recipe.area}` : ""} · by {recipe.author_name}
-        <TesterTitleChip title={recipe.author_title} />
+        {recipe.area ? ` · ${recipe.area}` : ""}
+        {!recipe.imported && (
+          <>
+            {" "}
+            · by {recipe.author_name}
+            <TesterTitleChip title={recipe.author_title} />
+          </>
+        )}
         {recipe.time_minutes ? ` · ${recipe.time_minutes} min` : ""}
       </p>
-      {!recipe.mine && signedIn && (
+      {recipe.imported && <p className="mt-0.5 text-sm text-[var(--dim)]">{IMPORTED_ADDED_BY}</p>}
+      {!recipe.mine && !recipe.imported && signedIn && (
         <div className="mt-2">
           <FollowButton userId={recipe.owner_key} showCount />
         </div>
@@ -1296,12 +1322,16 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
         )}
       </div>
       {recipe.description && <p className="mt-3 leading-relaxed">{recipe.description}</p>}
-      {recipe.source_url && (
+      {(recipe.source_url || recipe.imported) && (
         <p className="mt-2 text-sm text-[var(--dim)]">
           Source:{" "}
-          <a href={recipe.source_url} target="_blank" rel="noreferrer" className="text-[var(--accent)] underline">
-            {recipe.source === "wikibooks" ? "Wikibooks Cookbook" : recipe.source === "themealdb" ? "TheMealDB" : recipe.source}
-          </a>
+          {recipe.source_url ? (
+            <a href={recipe.source_url} target="_blank" rel="noreferrer" className="text-[var(--accent)] underline">
+              {sourceLabel(recipe.source)}
+            </a>
+          ) : (
+            sourceLabel(recipe.source)
+          )}
         </p>
       )}
 

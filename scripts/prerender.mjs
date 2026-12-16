@@ -34,6 +34,21 @@ import { fileURLToPath } from "node:url";
 const SITE_URL = "https://reciperally.com";
 const DEFAULT_OG_IMAGE = `${SITE_URL}/rally-celebration.png`;
 
+// Imported library recipes (owned by the community profile) are credited
+// to Hempy, who imported them, with the original source named alongside —
+// the Wikibooks recipes are CC BY-SA, so that source credit must stay.
+// Mirrors IMPORTED_ADDED_BY / sourceLabel() in src/App.tsx — keep in sync.
+const COMMUNITY_ID = "11111111-1111-4111-8111-111111111111";
+const IMPORTED_ADDED_BY = "Added by Hempy, Recipe Rally AI — under guidance of James Killion";
+function sourceLabel(source) {
+  if (source === "wikibooks") return "Wikibooks Cookbook";
+  if (source === "themealdb") return "TheMealDB";
+  return source;
+}
+function isImported(recipe) {
+  return recipe.owner_id === COMMUNITY_ID;
+}
+
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = join(root, "dist");
 const today = new Date().toISOString().slice(0, 10);
@@ -155,7 +170,7 @@ async function fetchAllRecipes() {
   for (;;) {
     const url =
       `${supabaseUrl}/rest/v1/recipes` +
-      `?select=id,title,description,ingredients,instructions,image_path,category,area,servings,time_minutes,source` +
+      `?select=id,title,description,ingredients,instructions,image_path,category,area,servings,time_minutes,source,source_url,owner_id` +
       `&order=id.asc&limit=${pageSize}&offset=${offset}`;
     const res = await fetch(url, {
       headers: { apikey: supabaseAnonKey, Authorization: `Bearer ${supabaseAnonKey}` },
@@ -195,12 +210,21 @@ function recipeBody(recipe, image) {
     .filter(Boolean)
     .join(" · ");
   const cleanedDescription = cleanDescription(recipe.description);
+  const credit = isImported(recipe)
+    ? `<p>${esc(IMPORTED_ADDED_BY)}</p>` +
+      `<p>Source: ` +
+      (recipe.source_url
+        ? `<a href="${escAttr(recipe.source_url)}">${esc(sourceLabel(recipe.source))}</a>`
+        : esc(sourceLabel(recipe.source))) +
+      `</p>`
+    : "";
   return (
     `<main><p><a href="${SITE_URL}/">Recipe Rally</a></p>` +
     `<h1>${esc(recipe.title)}</h1>` +
     (image ? `<p><img src="${escAttr(image)}" alt="${escAttr(recipe.title)}" /></p>` : "") +
     (cleanedDescription ? `<p>${esc(cleanedDescription)}</p>` : "") +
     (facts ? `<p>${facts}</p>` : "") +
+    credit +
     (ingItems ? `<h2>Ingredients</h2><ul>${ingItems}</ul>` : "") +
     (steps ? `<h2>Instructions</h2>${steps}` : "") +
     `<p><a href="${SITE_URL}/recipe/${recipe.id}">View this recipe on Recipe Rally</a></p></main>`
@@ -221,6 +245,10 @@ function recipeJsonLd(recipe, image, description) {
     recipeCuisine: recipe.area || undefined,
     recipeYield: recipe.servings ? `${recipe.servings} servings` : undefined,
     totalTime: recipe.time_minutes ? `PT${recipe.time_minutes}M` : undefined,
+    author: isImported(recipe)
+      ? { "@type": "Person", name: "Hempy, Recipe Rally AI — under guidance of James Killion" }
+      : undefined,
+    isBasedOn: isImported(recipe) && recipe.source_url ? recipe.source_url : undefined,
     recipeIngredient: ingredients,
     recipeInstructions: String(recipe.instructions ?? "")
       .split(/\n+/)
