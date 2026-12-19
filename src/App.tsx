@@ -90,8 +90,10 @@ function ResetPasswordView({ onDone }: { onDone: () => void }) {
 
   if (done) {
     return (
-      <div className="mx-auto max-w-md text-center">
-        <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
+      <div className="rr-auth-wrap text-center">
+        <div className="rr-auth-card">
+          <div className="rr-auth-band" aria-hidden />
+          <div className="p-6">
           <img src="/logo.webp" alt="Recipe Rally" className="mx-auto h-16 w-16 rounded-2xl object-cover" />
           <h1 className="font-display mt-3 text-2xl font-bold">Password updated</h1>
           <p className="mt-2 leading-relaxed text-[var(--dim)]">
@@ -100,22 +102,25 @@ function ResetPasswordView({ onDone }: { onDone: () => void }) {
           <button type="button" className={`${btnPrimary} mt-4 w-full`} onClick={onDone}>
             Start cooking
           </button>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-md">
-      <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
+    <div className="rr-auth-wrap">
+      <div className="rr-auth-card">
+        <div className="rr-auth-band" aria-hidden />
+        <div className="p-6">
         <img src="/logo.webp" alt="Recipe Rally" className="mx-auto h-16 w-16 rounded-2xl object-cover" />
-        <h1 className="font-display mt-3 text-2xl font-bold">Set a new password</h1>
+        <h1 className="font-display mt-3 text-center text-2xl font-bold">Set a new password</h1>
         <p className="mt-1 text-sm text-[var(--dim)]">
           You came here from the reset email — pick a new password for your Recipe Rally account.
         </p>
         <form className="mt-4 space-y-3" onSubmit={submit}>
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">New password</span>
+            <span className="rr-label">New password</span>
             <div className="relative">
               <input
                 type={showPassword ? "text" : "password"}
@@ -125,20 +130,20 @@ function ResetPasswordView({ onDone }: { onDone: () => void }) {
                 placeholder="At least 6 characters"
                 minLength={6}
                 required
-                className={`${inputCls} pr-16`}
+                className={`${inputCls} rr-input-password`}
               />
               <button
                 type="button"
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-sm font-medium text-[var(--accent)]"
+                className="rr-password-toggle"
               >
                 {showPassword ? "Hide" : "Show"}
               </button>
             </div>
           </label>
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">Confirm new password</span>
+            <span className="rr-label">Confirm new password</span>
             <div className="relative">
               <input
                 type={showConfirm ? "text" : "password"}
@@ -148,13 +153,13 @@ function ResetPasswordView({ onDone }: { onDone: () => void }) {
                 placeholder="Type your new password again"
                 minLength={6}
                 required
-                className={`${inputCls} pr-16`}
+                className={`${inputCls} rr-input-password`}
               />
               <button
                 type="button"
                 aria-label={showConfirm ? "Hide password" : "Show password"}
                 onClick={() => setShowConfirm(!showConfirm)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-sm font-medium text-[var(--accent)]"
+                className="rr-password-toggle"
               >
                 {showConfirm ? "Hide" : "Show"}
               </button>
@@ -165,14 +170,15 @@ function ResetPasswordView({ onDone }: { onDone: () => void }) {
             {busy ? "Please wait…" : "Set new password"}
           </button>
         </form>
+        </div>
       </div>
     </div>
   );
 }
 
-function AuthView({ onDone }: { onDone: () => void }) {
+function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialMode?: "in" | "up" }) {
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<"in" | "up">("in");
+  const [mode, setMode] = useState<"in" | "up">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -308,24 +314,48 @@ function AuthView({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="mx-auto max-w-md">
-      <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
-        <img src="/logo.webp" alt="Recipe Rally" className="h-16 w-16 rounded-2xl object-cover" />
-        <h1 className="font-display mt-3 text-2xl font-bold">
+    <div className="rr-auth-wrap">
+      <div className="rr-auth-card">
+        <div className="rr-auth-band" aria-hidden />
+        <div className="p-6">
+        <img src="/logo.webp" alt="Recipe Rally" className="mx-auto h-20 w-20 rounded-3xl object-cover shadow-sm" />
+        <h1 className="font-display mt-3 text-center text-3xl font-bold">
           {mode === "in" ? "Welcome back, cook" : "Join Recipe Rally"}
         </h1>
-        <p className="mt-1 text-sm text-[var(--dim)]">
+        <p className="mt-1 text-center text-sm text-[var(--dim)]">
           {mode === "in"
             ? "Sign in to add recipes, plan meals and keep your shopping lists."
             : "Free to join. Your recipes, planner and lists are yours — sign in with your email."}
         </p>
+        {!forgot && (
+          <div className="rr-auth-tabs mt-5" role="tablist" aria-label="Sign in or join">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "in"}
+              className={mode === "in" ? "rr-auth-tab-active" : ""}
+              onClick={() => { setMode("in"); setConfirmPassword(""); setError(""); }}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "up"}
+              className={mode === "up" ? "rr-auth-tab-active" : ""}
+              onClick={() => { setMode("up"); setConfirmPassword(""); setError(""); }}
+            >
+              Join free
+            </button>
+          </div>
+        )}
         {forgot ? (
           <div className="mt-4 space-y-3">
             <p className="text-sm leading-relaxed text-[var(--dim)]">
               Enter the email you signed up with and we&apos;ll send you a link to set a new password.
             </p>
             <label className="block">
-              <span className="mb-1 block text-sm font-medium">Email</span>
+              <span className="rr-label">Email</span>
               <input
                 type="email"
                 aria-label="Email"
@@ -368,7 +398,7 @@ function AuthView({ onDone }: { onDone: () => void }) {
         <form className="mt-4 space-y-3" onSubmit={submit}>
           {mode === "up" && (
             <label className="block">
-              <span className="mb-1 block text-sm font-medium">Display name</span>
+              <span className="rr-label">Display name</span>
               <input
                 aria-label="Display name"
                 value={name}
@@ -380,7 +410,7 @@ function AuthView({ onDone }: { onDone: () => void }) {
             </label>
           )}
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">Email</span>
+            <span className="rr-label">Email</span>
             <input
               type="email"
               aria-label="Email"
@@ -392,7 +422,7 @@ function AuthView({ onDone }: { onDone: () => void }) {
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">Password</span>
+            <span className="rr-label">Password</span>
             <div className="relative">
               <input
                 type={showPassword ? "text" : "password"}
@@ -402,13 +432,13 @@ function AuthView({ onDone }: { onDone: () => void }) {
                 placeholder="At least 6 characters"
                 minLength={6}
                 required
-                className={`${inputCls} pr-16`}
+                className={`${inputCls} rr-input-password`}
               />
               <button
                 type="button"
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-sm font-medium text-[var(--accent)]"
+                className="rr-password-toggle"
               >
                 {showPassword ? "Hide" : "Show"}
               </button>
@@ -428,7 +458,7 @@ function AuthView({ onDone }: { onDone: () => void }) {
           )}
           {mode === "up" && (
             <label className="block">
-              <span className="mb-1 block text-sm font-medium">Confirm password</span>
+              <span className="rr-label">Confirm password</span>
               <div className="relative">
                 <input
                   type={showConfirm ? "text" : "password"}
@@ -438,13 +468,13 @@ function AuthView({ onDone }: { onDone: () => void }) {
                   placeholder="Type your password again"
                   minLength={6}
                   required
-                  className={`${inputCls} pr-16`}
+                  className={`${inputCls} rr-input-password`}
                 />
                 <button
                   type="button"
                   aria-label={showConfirm ? "Hide password" : "Show password"}
                   onClick={() => setShowConfirm(!showConfirm)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-sm font-medium text-[var(--accent)]"
+                  className="rr-password-toggle"
                 >
                   {showConfirm ? "Hide" : "Show"}
                 </button>
@@ -469,6 +499,7 @@ function AuthView({ onDone }: { onDone: () => void }) {
         </button>
         </>
         )}
+        </div>
       </div>
       <p className="mt-3 text-center text-sm text-[var(--dim)]">
         You can still browse recipes without signing in — an account is only needed to add, plan and save.
@@ -489,7 +520,7 @@ type View =
   | { kind: "profile" }
   | { kind: "form"; id: number | null }
   | { kind: "print"; mode: "week" | "month"; from: string; to: string }
-  | { kind: "auth" };
+  | { kind: "auth"; mode?: "in" | "up" };
 
 // ---------- deep links (History-API routing) ----------
 // Every tab and every recipe has its own real URL, e.g. /discover and
@@ -524,7 +555,7 @@ function viewToPath(v: View): string {
     case "print":
       return `/print?mode=${v.mode}&from=${encodeURIComponent(v.from)}&to=${encodeURIComponent(v.to)}`;
     case "auth":
-      return "/signin";
+      return v.mode === "up" ? "/join" : "/signin";
   }
 }
 
@@ -538,7 +569,8 @@ function pathToView(pathname: string, search: string): View | null {
   if (path === "/groups") return { kind: "groups" };
   if (path === "/testers") return { kind: "testers" };
   if (path === "/profile") return { kind: "profile" };
-  if (path === "/signin") return { kind: "auth" };
+  if (path === "/signin" || path === "/login") return { kind: "auth", mode: "in" };
+  if (path === "/join" || path === "/register") return { kind: "auth", mode: "up" };
   if (path === "/recipe/new") return { kind: "form", id: null };
   const recipe = path.match(/^\/recipe\/(\d+)$/);
   if (recipe) return { kind: "recipe", id: Number(recipe[1]) };
@@ -672,7 +704,7 @@ function PhotoPicker({
   };
   return (
     <div>
-      <span className="mb-1 block text-sm font-medium">{label}</span>
+      <span className="rr-label">{label}</span>
       <div className="flex items-center gap-3">
         <label className="inline-flex min-h-9 cursor-pointer items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-medium">
           {photo ? "Change photo" : "Add a photo"}
@@ -695,12 +727,10 @@ function PhotoPicker({
   );
 }
 
-const inputCls =
-  "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base text-[var(--text)]";
-const btnPrimary =
-  "inline-flex min-h-10 items-center justify-center rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50";
-const btnGhost =
-  "inline-flex min-h-10 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-medium text-[var(--text)]";
+// Shared controls use the design-system classes in theme.css (Phase A).
+const inputCls = "rr-input";
+const btnPrimary = "rr-btn rr-btn-primary";
+const btnGhost = "rr-btn rr-btn-ghost";
 
 // ---------- recipe card ----------
 function TesterTitleChip({ title }: { title: string | null }) {
@@ -933,11 +963,11 @@ function RecipeCardView({ recipe, onOpen }: { recipe: RecipeCard; onOpen: () => 
     <button
       type="button"
       onClick={onOpen}
-      className="block w-full overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] text-left shadow-sm"
+      className="rr-recipe-card"
       aria-label={`Open recipe ${recipe.title}`}
     >
       {recipe.image_url ? (
-        <img src={recipe.image_url} alt={recipe.title} className="h-44 w-full object-cover" loading="lazy" />
+        <img src={recipe.image_url} alt={recipe.title} className="rr-recipe-photo h-44 w-full object-cover" loading="lazy" />
       ) : (
         <div className="flex h-44 w-full items-center justify-center bg-[var(--space-surface-alt)] text-4xl" aria-hidden>
           🍽️
@@ -1022,7 +1052,7 @@ function Discover({
 
   return (
     <div>
-      <section className="mb-5 rounded-[var(--radius)] border-2 border-[var(--accent)] bg-[var(--surface)] p-4">
+      <section className="rr-card mb-5 p-4" style={{ borderTop: "4px solid var(--accent)" }}>
         <h2 className="font-display text-lg font-semibold">Help test Recipe Rally</h2>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
           The Android app launches January 1st — try it first and tell us what to fix.
@@ -1050,6 +1080,8 @@ function Discover({
         </section>
       )}
 
+      <p className="rr-eyebrow">From the community cookbook</p>
+      <h1 className="rr-section-title mb-4">Recipes</h1>
       <div className="flex gap-2">
         <input
           aria-label="Search recipes"
@@ -1071,11 +1103,7 @@ function Discover({
               type="button"
               onClick={() => setCategory(c)}
               aria-pressed={category === c}
-              className={`rounded-full px-3 py-1.5 text-sm font-medium ${
-                category === c
-                  ? "bg-[var(--accent)] text-white"
-                  : "border border-[var(--border)] bg-[var(--surface)]"
-              }`}
+              className={`rr-chip ${category === c ? "rr-chip-active" : ""}`}
             >
               {c}
             </button>
@@ -1090,11 +1118,7 @@ function Discover({
             type="button"
             onClick={() => toggleDiet(d)}
             aria-pressed={diets.includes(d)}
-            className={`rounded-full px-3 py-1.5 text-sm font-medium ${
-              diets.includes(d)
-                ? "bg-[var(--accent)] text-white"
-                : "border border-[var(--border)] bg-[var(--surface)]"
-            }`}
+            className={`rr-chip ${diets.includes(d) ? "rr-chip-active" : ""}`}
           >
             {d === "keto" ? "Keto" : "Gluten-free"}
           </button>
@@ -1364,7 +1388,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
             >
               <h3 className="font-display text-lg font-semibold">Report this recipe</h3>
               <label className="mt-2 block">
-                <span className="mb-1 block text-sm font-medium">What's wrong?</span>
+                <span className="rr-label">What's wrong?</span>
                 <select
                   aria-label="Report reason"
                   value={reportReason}
@@ -1377,7 +1401,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
                 </select>
               </label>
               <label className="mt-2 block">
-                <span className="mb-1 block text-sm font-medium">What is wrong? (optional)</span>
+                <span className="rr-label">What is wrong? (optional)</span>
                 <textarea
                   maxLength={1000}
                   aria-label="What is wrong?"
@@ -1490,11 +1514,11 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
           <h2 className="font-display text-xl font-semibold">Add to your meal plan</h2>
         <div className="mt-3 flex flex-wrap items-end gap-2">
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">Day</span>
+            <span className="rr-label">Day</span>
             <input type="date" aria-label="Plan day" value={planDate} onChange={(e) => setPlanDate(e.target.value)} className={inputCls} />
           </label>
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">Meal</span>
+            <span className="rr-label">Meal</span>
             <select aria-label="Plan meal" value={planMeal} onChange={(e) => setPlanMeal(e.target.value)} className={inputCls}>
               {["Breakfast", "Lunch", "Dinner", "Dessert", "Snack"].map((m) => (
                 <option key={m}>{m}</option>
@@ -1700,7 +1724,7 @@ function ShareMenuDialog({
             }}
           >
             <label className="block">
-              <span className="mb-1 block text-sm font-medium">Group</span>
+              <span className="rr-label">Group</span>
               <select aria-label="Group to share with" value={groupId} onChange={(e) => setGroupId(Number(e.target.value))} className={inputCls}>
                 <option value={0}>Choose a group…</option>
                 {groups.map((g) => (
@@ -1711,7 +1735,7 @@ function ShareMenuDialog({
               </select>
             </label>
             <label className="block">
-              <span className="mb-1 block text-sm font-medium">How much of the menu?</span>
+              <span className="rr-label">How much of the menu?</span>
               <select aria-label="Share scope" value={scope} onChange={(e) => setScope(e.target.value as typeof scope)} className={inputCls}>
                 <option value="meal">One meal</option>
                 <option value="day">One day</option>
@@ -1722,7 +1746,7 @@ function ShareMenuDialog({
             </label>
             {scope === "meal" && (
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Which meal?</span>
+                <span className="rr-label">Which meal?</span>
                 <select aria-label="Meal to share" value={planId ?? 0} onChange={(e) => setPlanId(Number(e.target.value) || null)} className={inputCls}>
                   <option value={0}>Choose a planned meal…</option>
                   {plans.map((p) => (
@@ -1735,19 +1759,19 @@ function ShareMenuDialog({
             )}
             {scope === "day" && (
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Which day?</span>
+                <span className="rr-label">Which day?</span>
                 <input type="date" aria-label="Day to share" value={dayDate} onChange={(e) => setDayDate(e.target.value)} className={inputCls} />
               </label>
             )}
             {scope === "week" && (
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Which week? (pick any day in it)</span>
+                <span className="rr-label">Which week? (pick any day in it)</span>
                 <input type="date" aria-label="Week to share" value={weekDate} onChange={(e) => setWeekDate(e.target.value)} className={inputCls} />
               </label>
             )}
             {scope === "month" && (
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Which month?</span>
+                <span className="rr-label">Which month?</span>
                 <input type="month" aria-label="Month to share" value={monthValue} onChange={(e) => setMonthValue(e.target.value)} className={inputCls} />
               </label>
             )}
@@ -1927,7 +1951,7 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
                   }}
                 >
                   <label className="block">
-                    <span className="mb-1 block text-sm font-medium">Meal</span>
+                    <span className="rr-label">Meal</span>
                     <select aria-label="Meal slot" value={mealLabel} onChange={(e) => setMealLabel(e.target.value)} className={inputCls}>
                       {[...MEAL_PRESETS, "Custom"].map((m) => (
                         <option key={m}>{m}</option>
@@ -1938,7 +1962,7 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
                     <input maxLength={40} aria-label="Custom meal name" placeholder="Name this meal — e.g. Meal prep, Game night" value={customMeal} onChange={(e) => setCustomMeal(e.target.value)} className={inputCls} />
                   )}
                   <label className="block">
-                    <span className="mb-1 block text-sm font-medium">Recipe</span>
+                    <span className="rr-label">Recipe</span>
                     <select
                       aria-label="Recipe to plan"
                       value={recipeId}
@@ -1959,7 +1983,7 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
                     </select>
                   </label>
                   <label className="block">
-                    <span className="mb-1 block text-sm font-medium">Servings</span>
+                    <span className="rr-label">Servings</span>
                     <input min={1} max={50} type="number" aria-label="Planned servings" value={servings} onChange={(e) => setServings(Number(e.target.value))} className={inputCls} />
                   </label>
                   <div className="flex gap-2">
@@ -2118,17 +2142,17 @@ function Shopping({ signedIn }: { signedIn: boolean }) {
         {range === "custom" && (
           <>
             <label className="block">
-              <span className="mb-1 block text-sm font-medium">From</span>
+              <span className="rr-label">From</span>
               <input type="date" aria-label="Shop from date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className={inputCls} />
             </label>
             <label className="block">
-              <span className="mb-1 block text-sm font-medium">To</span>
+              <span className="rr-label">To</span>
               <input type="date" aria-label="Shop to date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className={inputCls} />
             </label>
           </>
         )}
         <label className="block">
-          <span className="mb-1 block text-sm font-medium">Shopping at</span>
+          <span className="rr-label">Shopping at</span>
           <select aria-label="Store" value={store} onChange={(e) => setStore(e.target.value)} className={inputCls}>
             {STORES.map((s) => (
               <option key={s}>{s}</option>
@@ -2287,7 +2311,7 @@ function Feed({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
         {bodyError && <p className="mt-1 text-sm text-[var(--accent)]">{bodyError}</p>}
         <div className="mt-2 flex flex-wrap items-end gap-3">
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">About a recipe (optional)</span>
+            <span className="rr-label">About a recipe (optional)</span>
             <select aria-label="Post recipe" value={recipeId ?? ""} onChange={(e) => setRecipeId(e.target.value ? Number(e.target.value) : null)} className={inputCls}>
               <option value="">No recipe</option>
               {allRecipes.data?.recipes.map((r) => (
@@ -2716,16 +2740,16 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
               }}
             >
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Display name</span>
+                <span className="rr-label">Display name</span>
                 <input maxLength={80} aria-label="Display name" value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
                 {nameError && <span className="mt-1 block text-sm text-[var(--accent)]">{nameError}</span>}
               </label>
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Location</span>
+                <span className="rr-label">Location</span>
                 <input maxLength={80} aria-label="Location" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g. Yakima, WA" className={inputCls} />
               </label>
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Bio</span>
+                <span className="rr-label">Bio</span>
                 <textarea maxLength={500} aria-label="Bio" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Tell other cooks about yourself…" className={inputCls} />
               </label>
               <PhotoPicker label="Profile photo" photo={avatar} onChange={setAvatar} />
@@ -2913,16 +2937,16 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
     >
       <h1 className="font-display text-2xl font-bold">{id !== null ? "Edit recipe" : "Add a recipe"}</h1>
       <label className="block">
-        <span className="mb-1 block text-sm font-medium">Title</span>
+        <span className="rr-label">Title</span>
         <input maxLength={120} aria-label="Recipe title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Grandma's chicken soup" className={inputCls} />
       </label>
       <label className="block">
-        <span className="mb-1 block text-sm font-medium">Short description</span>
+        <span className="rr-label">Short description</span>
         <input maxLength={600} aria-label="Recipe description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="One line about the dish" className={inputCls} />
       </label>
       <div className="grid grid-cols-2 gap-3">
         <label className="block">
-          <span className="mb-1 block text-sm font-medium">Category</span>
+          <span className="rr-label">Category</span>
           <select aria-label="Recipe category" value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls}>
             {["Beef", "Chicken", "Pork", "Seafood", "Pasta", "Vegetarian", "Vegan", "Dessert", "Breakfast", "Side", "Starter", "Miscellaneous"].map((c) => (
               <option key={c}>{c}</option>
@@ -2930,15 +2954,15 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
           </select>
         </label>
         <label className="block">
-          <span className="mb-1 block text-sm font-medium">Cuisine / area</span>
+          <span className="rr-label">Cuisine / area</span>
           <input maxLength={60} aria-label="Recipe cuisine" value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Mexican" className={inputCls} />
         </label>
         <label className="block">
-          <span className="mb-1 block text-sm font-medium">Servings</span>
+          <span className="rr-label">Servings</span>
           <input min={1} max={50} type="number" aria-label="Recipe servings" value={servings} onChange={(e) => setServings(Number(e.target.value))} className={inputCls} />
         </label>
         <label className="block">
-          <span className="mb-1 block text-sm font-medium">Time (minutes, optional)</span>
+          <span className="rr-label">Time (minutes, optional)</span>
           <input min={0} max={1440} type="number" aria-label="Recipe time in minutes" value={timeMinutes} onChange={(e) => setTimeMinutes(e.target.value)} className={inputCls} />
         </label>
       </div>
@@ -2978,7 +3002,7 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
         </button>
       </fieldset>
       <label className="block">
-        <span className="mb-1 block text-sm font-medium">Method</span>
+        <span className="rr-label">Method</span>
         <textarea  aria-label="Recipe method" rows={8} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="Step by step — one step per line works well." className={inputCls} />
       </label>
       <PhotoPicker label="Photo of the dish" photo={photo} onChange={setPhoto} />
@@ -3104,31 +3128,31 @@ function GroupsView({ go, signedIn }: { go: (v: View) => void; signedIn: boolean
         >
           <h2 className="font-display text-xl font-semibold">Create a group</h2>
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">Group name</span>
+            <span className="rr-label">Group name</span>
             <input maxLength={80} aria-label="Group name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sunday dinner crew" className={inputCls} />
           </label>
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">About the group</span>
+            <span className="rr-label">About the group</span>
             <textarea maxLength={500} aria-label="Group bio" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="What is this group for?" className={inputCls} />
           </label>
           <PhotoPicker label="Group profile photo" photo={avatar} onChange={setAvatar} />
           <PhotoPicker label="Group cover photo" photo={cover} onChange={setCover} />
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">Who can see and find this group?</span>
+            <span className="rr-label">Who can see and find this group?</span>
             <select aria-label="Group privacy" value={privacy} onChange={(e) => setPrivacy(e.target.value as "private" | "public")} className={inputCls}>
               <option value="private">Private — only members can see it</option>
               <option value="public">Public — listed, findable, member list visible</option>
             </select>
           </label>
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">Who can add members?</span>
+            <span className="rr-label">Who can add members?</span>
             <select aria-label="Who can add members" value={inviteMode} onChange={(e) => setInviteMode(e.target.value as "all" | "admins")} className={inputCls}>
               <option value="admins">Only group admins</option>
               <option value="all">Any member</option>
             </select>
           </label>
           <label className="block">
-            <span className="mb-1 block text-sm font-medium">Who can add items and change the shared menus and lists?</span>
+            <span className="rr-label">Who can add items and change the shared menus and lists?</span>
             <select aria-label="Who can edit shared menus and lists" value={editMode} onChange={(e) => setEditMode(e.target.value as "all" | "admins")} className={inputCls}>
               <option value="all">All members</option>
               <option value="admins">Only group admins</option>
@@ -3522,31 +3546,31 @@ function GroupView({ id, go, signedIn }: { id: number; go: (v: View) => void; si
               }}
             >
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Group name</span>
+                <span className="rr-label">Group name</span>
                 <input maxLength={80} aria-label="Group name" value={editName} onChange={(e) => setEditName(e.target.value)} className={inputCls} />
               </label>
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">About the group</span>
+                <span className="rr-label">About the group</span>
                 <textarea maxLength={500} aria-label="Group bio" rows={3} value={editBio} onChange={(e) => setEditBio(e.target.value)} className={inputCls} />
               </label>
               <PhotoPicker label="Group profile photo" photo={editAvatar} onChange={setEditAvatar} />
               <PhotoPicker label="Group cover photo" photo={editCover} onChange={setEditCover} />
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Who can see and find this group?</span>
+                <span className="rr-label">Who can see and find this group?</span>
                 <select aria-label="Group privacy" value={editPrivacy} onChange={(e) => setEditPrivacy(e.target.value as "private" | "public")} className={inputCls}>
                   <option value="private">Private — only members can see it</option>
                   <option value="public">Public — listed, findable, member list visible</option>
                 </select>
               </label>
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Who can add members?</span>
+                <span className="rr-label">Who can add members?</span>
                 <select aria-label="Who can add members" value={editInvite} onChange={(e) => setEditInvite(e.target.value as "all" | "admins")} className={inputCls}>
                   <option value="admins">Only group admins</option>
                   <option value="all">Any member</option>
                 </select>
               </label>
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Who can add items and change the shared menus and lists?</span>
+                <span className="rr-label">Who can add items and change the shared menus and lists?</span>
                 <select aria-label="Who can edit shared menus and lists" value={editMode} onChange={(e) => setEditMode(e.target.value as "all" | "admins")} className={inputCls}>
                   <option value="all">All members</option>
                   <option value="admins">Only group admins</option>
@@ -3731,17 +3755,321 @@ function GroupView({ id, go, signedIn }: { id: number; go: (v: View) => void; si
   );
 }
 
-// ---------- app shell ----------
-const TABS: { kind: View["kind"]; label: string }[] = [
-  { kind: "discover", label: "Discover" },
-  { kind: "planner", label: "Planner" },
-  { kind: "shopping", label: "Shopping" },
+
+// ---------- app shell: header, footer, mobile tab bar (Phase A) ----------
+// Social-recipe style layout in Recipe Rally branding: white header with
+// logo left and menu, sign-in/join or avatar menu right; dark footer with
+// about, quick links and socials; bottom tab bar on phones (web only —
+// the Android app keeps the top nav so nothing fights the AdMob banner).
+
+type NavItem = { kind: View["kind"]; label: string };
+const NAV_ITEMS: NavItem[] = [
+  { kind: "discover", label: "Home" },
+  { kind: "discover", label: "Recipes" },
   { kind: "feed", label: "Community" },
   { kind: "groups", label: "Groups" },
-  { kind: "profile", label: "Profile" },
-  { kind: "testers", label: "Testers" },
+  { kind: "planner", label: "Planner" },
+  { kind: "shopping", label: "Shopping" },
 ];
 
+const SOCIAL_LINKS = [
+  { label: "Facebook", short: "f", href: "https://www.facebook.com/profile.php?id=61596595835381" },
+  { label: "Instagram @recipe.rally", short: "IG", href: "https://www.instagram.com/recipe.rally/" },
+  { label: "TikTok @wickedone262", short: "TT", href: "https://www.tiktok.com/@wickedone262" },
+  { label: "YouTube @RecipeRallyApp", short: "YT", href: "https://www.youtube.com/@RecipeRallyApp" },
+  { label: "Pinterest @reciperally", short: "P", href: "https://www.pinterest.com/reciperally/" },
+];
+
+function NavIcon({ kind }: { kind: View["kind"] }) {
+  const paths: Record<string, string> = {
+    discover: "M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1Z",
+    feed: "M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z",
+    groups: "M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm13 8v-1a4 4 0 0 0-3-3.9M15.5 3.1a4 4 0 0 1 0 7.8",
+    planner: "M5 5h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm0 5h15M8 3v4M16 3v4",
+    shopping: "M3 4h2l2.4 12.2a1.5 1.5 0 0 0 1.5 1.2h8.9a1.5 1.5 0 0 0 1.5-1.2L21 8H6m3 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm9 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z",
+    profile: "M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm-8 9a8 8 0 0 1 16 0",
+  };
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d={paths[kind] ?? paths.discover} />
+    </svg>
+  );
+}
+
+function SiteHeader({
+  view, go, signedIn, ready,
+}: {
+  view: View;
+  go: (v: View) => void;
+  signedIn: boolean;
+  ready: boolean;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const profile = useQuery({
+    queryKey: ["profile"],
+    queryFn: () => api.getProfile(),
+    enabled: signedIn,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const name = profile.data?.display_name ?? "Cook";
+  const isActive = (item: NavItem) =>
+    item.label === "Recipes" ? false : view.kind === item.kind ||
+    (item.kind === "groups" && view.kind === "group") ||
+    (item.kind === "discover" && view.kind === "recipe");
+  return (
+    <header className="rr-header no-print sticky top-0 z-20 pt-safe">
+      <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2 sm:px-4">
+        <button
+          type="button"
+          onClick={() => go({ kind: "discover" })}
+          className="flex shrink-0 cursor-pointer items-center gap-2"
+          aria-label="Recipe Rally home"
+        >
+          <img src="/logo.webp" alt="" className="h-11 w-11 rounded-2xl object-cover" />
+          <span className="font-display text-xl leading-none font-bold whitespace-nowrap">
+            Recipe <span className="text-[var(--accent)]">Rally</span>
+            <span className="mt-0.5 block font-sans text-[10px] font-semibold tracking-[0.16em] text-[var(--accent2)] uppercase">
+              Cook · Share · Rally
+            </span>
+          </span>
+        </button>
+        <nav className="ml-3 hidden items-center lg:flex" aria-label="Main">
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              aria-current={isActive(item) ? "page" : undefined}
+              onClick={() => go({ kind: item.kind } as View)}
+              className={`rr-nav-link ${isActive(item) ? "rr-nav-link-active" : ""}`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="ml-auto flex items-center gap-2">
+          {ready &&
+            (signedIn ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  className="flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] py-1 pr-3 pl-1 shadow-sm"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  onClick={() => setMenuOpen(!menuOpen)}
+                >
+                  <span className="rr-avatar h-9 w-9 text-sm">
+                    {profile.data?.avatar_url ? (
+                      <img src={profile.data.avatar_url} alt="" />
+                    ) : (
+                      name.slice(0, 1)
+                    )}
+                  </span>
+                  <span className="hidden max-w-28 truncate text-sm font-semibold sm:block">{name}</span>
+                  <span aria-hidden className="text-xs text-[var(--dim)]">▾</span>
+                </button>
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    className="rr-card absolute right-0 z-30 mt-2 w-52 p-1.5"
+                    style={{ boxShadow: "var(--shadow-md)" }}
+                  >
+                    {(
+                      [
+                        { label: "My profile", view: { kind: "profile" } as View },
+                        { label: "Add a recipe", view: { kind: "form", id: null } as View },
+                        { label: "Meal planner", view: { kind: "planner" } as View },
+                        { label: "Shopping list", view: { kind: "shopping" } as View },
+                        { label: "Testers", view: { kind: "testers" } as View },
+                      ]
+                    ).map((entry) => (
+                      <button
+                        key={entry.label}
+                        type="button"
+                        role="menuitem"
+                        className="block w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[var(--bg)]"
+                        onClick={() => { setMenuOpen(false); go(entry.view); }}
+                      >
+                        {entry.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="block w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm font-medium text-[var(--accent)] hover:bg-[var(--bg)]"
+                      onClick={async () => {
+                        setMenuOpen(false);
+                        await supabase.auth.signOut();
+                        go({ kind: "discover" });
+                      }}
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="rr-btn rr-btn-ghost"
+                  onClick={() => go({ kind: "auth", mode: "in" })}
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  className="rr-btn rr-btn-primary"
+                  onClick={() => go({ kind: "auth", mode: "up" })}
+                >
+                  Join free
+                </button>
+              </>
+            ))}
+        </div>
+      </div>
+      {/* Tablet / small screens: menu row under the logo bar. Phones use
+          the bottom tab bar instead (web) or this row (Android app). */}
+      <nav
+        className={`${isNative ? "flex" : "hidden sm:flex"} mx-auto max-w-6xl items-center gap-0.5 overflow-x-auto px-3 pb-1.5 lg:hidden`}
+        aria-label="Sections"
+      >
+        {NAV_ITEMS.map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            aria-current={isActive(item) ? "page" : undefined}
+            onClick={() => go({ kind: item.kind } as View)}
+            className={`rr-nav-link ${isActive(item) ? "rr-nav-link-active" : ""}`}
+          >
+            {item.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => go({ kind: "profile" })}
+          className={`rr-nav-link ${view.kind === "profile" ? "rr-nav-link-active" : ""}`}
+        >
+          Profile
+        </button>
+      </nav>
+    </header>
+  );
+}
+
+function SiteFooter({ go }: { go: (v: View) => void }) {
+  const year = new Date().getFullYear();
+  const links: { label: string; view: View }[] = [
+    { label: "Home", view: { kind: "discover" } },
+    { label: "Recipes", view: { kind: "discover" } },
+    { label: "Community", view: { kind: "feed" } },
+    { label: "Groups", view: { kind: "groups" } },
+    { label: "Meal planner", view: { kind: "planner" } },
+    { label: "Shopping list", view: { kind: "shopping" } },
+    { label: "Testers", view: { kind: "testers" } },
+  ];
+  return (
+    <footer className="rr-footer no-print">
+      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:grid-cols-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <img src="/logo.webp" alt="" className="h-11 w-11 rounded-2xl object-cover" />
+            <span className="font-display text-xl font-bold text-white">
+              Recipe <span className="text-[#e88a6d]">Rally</span>
+            </span>
+          </div>
+          <p className="mt-3 max-w-xs text-sm leading-relaxed text-[#cdbb9e]">
+            The social kitchen for home cooks — share recipes, follow cooks you
+            love, plan the week's menus and build shopping lists together.
+            Free to join.
+          </p>
+          <div className="mt-4 flex gap-2">
+            {SOCIAL_LINKS.map((s) => (
+              <a
+                key={s.label}
+                href={s.href}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={s.label}
+                title={s.label}
+                className="rr-social-btn"
+              >
+                {s.short}
+              </a>
+            ))}
+          </div>
+        </div>
+        <nav aria-label="Footer">
+          <h3>Quick links</h3>
+          <ul className="space-y-2">
+            {links.map((l) => (
+              <li key={l.label}>
+                <button type="button" className="rr-footer-link" onClick={() => go(l.view)}>
+                  {l.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <div>
+          <h3>Follow the Rally</h3>
+          <ul className="space-y-2">
+            {SOCIAL_LINKS.map((s) => (
+              <li key={s.label}>
+                <a href={s.href} target="_blank" rel="noreferrer">{s.label}</a>
+              </li>
+            ))}
+            <li>
+              <a href="/privacy-policy.html">Privacy policy</a>
+            </li>
+          </ul>
+        </div>
+      </div>
+      <div className="border-t border-white/10">
+        <p className="mx-auto max-w-6xl px-4 py-4 text-center text-xs text-[#a89372]">
+          © {year} Recipe Rally · reciperally.com — made with love (and Rally) in Yakima, Washington.
+        </p>
+      </div>
+    </footer>
+  );
+}
+
+function MobileTabBar({ view, go }: { view: View; go: (v: View) => void }) {
+  if (isNative) return null;
+  const items: NavItem[] = [
+    { kind: "discover", label: "Home" },
+    { kind: "feed", label: "Community" },
+    { kind: "groups", label: "Groups" },
+    { kind: "planner", label: "Planner" },
+    { kind: "shopping", label: "Shopping" },
+    { kind: "profile", label: "Profile" },
+  ];
+  return (
+    <nav className="rr-bottom-nav no-print sm:hidden" aria-label="Main">
+      {items.map((item) => {
+        const active =
+          view.kind === item.kind ||
+          (item.kind === "groups" && view.kind === "group") ||
+          (item.kind === "discover" && view.kind === "recipe");
+        return (
+          <button
+            key={item.label}
+            type="button"
+            aria-current={active ? "page" : undefined}
+            className={active ? "rr-bottom-active" : ""}
+            onClick={() => go({ kind: item.kind } as View)}
+          >
+            <NavIcon kind={item.kind} />
+            {item.label}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+// ---------- app shell ----------
 // Google Play closed-test opt-in link for the Android app.
 const TESTER_OPTIN_URL = "https://play.google.com/apps/testing/com.reciperally.app";
 
@@ -4012,9 +4340,6 @@ export function App() {
     pushPath(viewToPath(v));
     window.scrollTo({ top: 0 });
   };
-  // No tab is active on a recipe/group/form page — the old fallback to
-  // "discover" made Discover look highlighted while viewing a recipe.
-  const activeTab: View["kind"] | null = TABS.some((t) => t.kind === view.kind) ? view.kind : null;
   const adsOff = pro || proPreview;
 
   // Back/forward buttons and an unknown address: follow the address bar.
@@ -4120,50 +4445,8 @@ export function App() {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <div aria-hidden className="safe-area-top" />
-      <nav className="no-print sticky top-0 z-10 border-b border-[var(--border)] bg-[var(--bg)]/95 pt-safe backdrop-blur" aria-label="Main">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-1 gap-y-1 px-3 py-2">
-          <span className="font-display mr-2 shrink-0 text-lg font-bold whitespace-nowrap">
-            Recipe <span className="text-[var(--accent)]">Rally</span>
-          </span>
-          {TABS.map((t) => (
-            <button
-              key={t.kind}
-              type="button"
-              aria-current={activeTab === t.kind ? "page" : undefined}
-              onClick={() => go({ kind: t.kind } as View)}
-              className={`rounded-full px-3 py-2 text-sm font-semibold whitespace-nowrap sm:px-4 ${
-                activeTab === t.kind ? "bg-[var(--accent)] text-white" : "text-[var(--dim)]"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-          <span className="ml-auto">
-            {session.ready &&
-              (session.signedIn ? (
-                <button
-                  type="button"
-                  className="rounded-full px-3 py-2 text-sm font-semibold text-[var(--dim)]"
-                  onClick={async () => {
-                    await supabase.auth.signOut();
-                    go({ kind: "discover" });
-                  }}
-                >
-                  Sign out
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="rounded-full bg-[var(--accent)] px-3 py-2 text-sm font-semibold text-white"
-                  onClick={() => go({ kind: "auth" })}
-                >
-                  Sign in
-                </button>
-              ))}
-          </span>
-        </div>
-      </nav>
-      <main className="mx-auto max-w-5xl px-4 pt-4 pb-10">
+      <SiteHeader view={view} go={go} signedIn={session.signedIn} ready={session.ready} />
+      <main className={`mx-auto max-w-6xl px-3 pt-5 sm:px-4 ${isNative ? "pb-10" : "pb-24 sm:pb-10"}`}>
         {view.kind === "discover" && <Discover go={go} adsOff={adsOff} signedIn={session.signedIn} />}
         {view.kind === "recipe" && <RecipeDetail key={view.id} id={view.id} go={go} signedIn={session.signedIn} />}
         {view.kind === "planner" && <Planner go={go} signedIn={session.signedIn} />}
@@ -4175,8 +4458,12 @@ export function App() {
         {view.kind === "profile" && <ProfileView go={go} pro={pro} setPro={setPro} proPreview={proPreview} setProPreview={setProPreview} signedIn={session.signedIn} />}
         {view.kind === "form" && <RecipeForm id={view.id} go={go} signedIn={session.signedIn} />}
         {view.kind === "print" && <PrintView mode={view.mode} from={view.from} to={view.to} go={go} />}
-        {view.kind === "auth" && <AuthView onDone={() => go({ kind: "discover" })} />}
+        {view.kind === "auth" && (
+          <AuthView key={view.mode ?? "in"} initialMode={view.mode ?? "in"} onDone={() => go({ kind: "discover" })} />
+        )}
       </main>
+      {view.kind !== "print" && <SiteFooter go={go} />}
+      <MobileTabBar view={view} go={go} />
     </div>
   );
 }

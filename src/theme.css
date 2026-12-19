@@ -38,14 +38,20 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #faf5ee;
-  --surface: #fffdf8;
+  /* Recipe Rally palette: cream base, Rally red, basil green. */
+  --bg: #fcf6e6;
+  --surface: #ffffff;
   --text: #2b1c12;
   --dim: #7a6a5c;
-  --border: #e7dccb;
-  --accent: #b3401e;
-  --accent2: #5f7161;
+  --border: #eadfc9;
+  --accent: #c0391f;
+  --accent-dark: #9c2b15;
+  --accent2: #4a7c59;
+  --accent2-dark: #386146;
+  --gold: #d98a1f;
   --radius: 14px;
+  --shadow-sm: 0 1px 3px rgb(90 55 20 / 0.08), 0 1px 2px rgb(90 55 20 / 0.06);
+  --shadow-md: 0 6px 20px rgb(90 55 20 / 0.12), 0 2px 6px rgb(90 55 20 / 0.08);
   --space-surface: var(--surface);
   --space-surface-alt: #f3ead9;
   --space-muted: var(--dim);
@@ -61,10 +67,378 @@
     --dim: #b8a48f;
     --border: #453325;
     --accent: #e0704a;
+    --accent-dark: #c8552f;
     --accent2: #9db29e;
+    --accent2-dark: #7d977f;
     --space-surface-alt: #38291b;
+    --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.35);
+    --shadow-md: 0 6px 20px rgb(0 0 0 / 0.45);
   }
 }
+
+body {
+  font-family: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- Recipe Rally design system (Phase A, Dec 2026) ----------
+   Original CSS written for Recipe Rally: clean white cards on a cream
+   base, soft shadows, rounded corners, Rally red + basil green. Layout
+   patterns (header nav, profile tabs, recipe cards, auth cards) follow
+   the social-recipe style James asked for; no third-party template code,
+   icons, or photos are used. Later phases build home/recipes, profile,
+   blog, and menu-planner/shopping-list pages on these classes. */
+
+.rr-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.rr-btn {
+  display: inline-flex;
+  min-height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-radius: 999px;
+  padding: 0.5rem 1.1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease, transform 0.1s ease;
+}
+.rr-btn:active { transform: translateY(1px); }
+.rr-btn:disabled { opacity: 0.5; cursor: default; transform: none; }
+
+.rr-btn-primary {
+  background: var(--accent);
+  color: #fff;
+  border: 1px solid var(--accent);
+}
+.rr-btn-primary:hover:not(:disabled) {
+  background: var(--accent-dark);
+  border-color: var(--accent-dark);
+}
+
+.rr-btn-green {
+  background: var(--accent2);
+  color: #fff;
+  border: 1px solid var(--accent2);
+}
+.rr-btn-green:hover:not(:disabled) {
+  background: var(--accent2-dark);
+  border-color: var(--accent2-dark);
+}
+
+.rr-btn-ghost {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.rr-btn-ghost:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.rr-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 0.6rem 0.8rem;
+  font-size: 1rem;
+  color: var(--text);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.rr-input::placeholder { color: var(--dim); }
+.rr-input:focus {
+  outline: none;
+  border-color: var(--accent2);
+  box-shadow: 0 0 0 3px rgb(74 124 89 / 0.18);
+}
+
+.rr-label {
+  display: block;
+  margin-bottom: 0.3rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.rr-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent2);
+}
+
+.rr-section-title {
+  font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text);
+}
+.rr-section-title::after {
+  content: "";
+  display: block;
+  width: 3rem;
+  height: 3px;
+  margin-top: 0.45rem;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.rr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 0.25rem 0.7rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--dim);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.rr-chip:hover { border-color: var(--accent2); color: var(--accent2-dark); }
+.rr-chip-active {
+  background: var(--accent2);
+  border-color: var(--accent2);
+  color: #fff;
+}
+.rr-chip-active:hover { color: #fff; }
+
+.rr-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--accent2);
+  color: #fff;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.rr-avatar img {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+}
+
+.rr-tabs {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  border-bottom: 2px solid var(--border);
+  scrollbar-width: none;
+}
+.rr-tabs::-webkit-scrollbar { display: none; }
+.rr-tab {
+  flex: none;
+  padding: 0.6rem 1rem;
+  margin-bottom: -2px;
+  border-bottom: 3px solid transparent;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--dim);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.rr-tab:hover { color: var(--text); }
+.rr-tab-active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.rr-recipe-card {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: box-shadow 0.18s ease, transform 0.18s ease;
+}
+.rr-recipe-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+.rr-recipe-card img.rr-recipe-photo {
+  transition: transform 0.3s ease;
+}
+.rr-recipe-card:hover img.rr-recipe-photo {
+  transform: scale(1.04);
+}
+
+/* Header */
+.rr-header {
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 8px rgb(90 55 20 / 0.06);
+}
+.rr-nav-link {
+  position: relative;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.rr-nav-link:hover { color: var(--accent); }
+.rr-nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0.7rem;
+  right: 0.7rem;
+  bottom: 0.15rem;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transition: transform 0.18s ease;
+}
+.rr-nav-link:hover::after,
+.rr-nav-link-active::after { transform: scaleX(1); }
+.rr-nav-link-active { color: var(--accent); }
+
+/* Mobile bottom tab bar (web only; native keeps the top nav so it never
+   fights the AdMob banner pinned to the bottom of the Android app). */
+.rr-bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -2px 12px rgb(90 55 20 / 0.1);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.rr-bottom-nav button {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0.45rem 0.1rem 0.5rem;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--dim);
+  cursor: pointer;
+}
+.rr-bottom-nav button svg { width: 22px; height: 22px; }
+.rr-bottom-nav .rr-bottom-active { color: var(--accent); }
+
+/* Footer */
+.rr-footer {
+  margin-top: 3rem;
+  background: #2e2118;
+  color: #e9dcc8;
+}
+@media (prefers-color-scheme: dark) {
+  .rr-footer { background: #140d08; }
+}
+.rr-footer h3 {
+  font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #fff;
+  margin-bottom: 0.7rem;
+}
+.rr-footer a, .rr-footer button.rr-footer-link {
+  color: #cdbb9e;
+  font-size: 0.9rem;
+  transition: color 0.15s ease;
+  cursor: pointer;
+  text-align: left;
+}
+.rr-footer a:hover, .rr-footer button.rr-footer-link:hover { color: #fff; }
+.rr-social-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.1);
+  color: #fff !important;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  transition: background-color 0.15s ease;
+}
+.rr-social-btn:hover { background: var(--accent); }
+
+/* Auth pages */
+.rr-auth-wrap {
+  max-width: 26rem;
+  margin: 1.5rem auto 0;
+}
+.rr-auth-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+.rr-auth-band {
+  height: 6px;
+  background: linear-gradient(90deg, var(--accent) 0 55%, var(--accent2) 55% 100%);
+}
+.rr-auth-tabs {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px;
+  background: var(--bg);
+}
+.rr-auth-tabs button {
+  flex: 1;
+  border-radius: 999px;
+  padding: 0.5rem 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--dim);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.rr-auth-tabs button.rr-auth-tab-active {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: var(--shadow-sm);
+}
+.rr-input-password { padding-right: 4.2rem; }
+.rr-password-toggle {
+  position: absolute;
+  right: 0.35rem;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0.3rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent2-dark);
+  cursor: pointer;
+}
+.rr-password-toggle:hover { background: var(--bg); }
 
 .font-display {
   font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
