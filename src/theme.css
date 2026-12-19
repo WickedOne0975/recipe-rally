@@ -466,3 +466,46 @@ body {
 html.ad-banner-visible main {
   padding-bottom: 6.5rem;
 }
+
+/* ---------- Phase B: home hero, placeholders, steps ---------- */
+.rr-hero {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 6px);
+  background: linear-gradient(120deg, var(--surface) 55%, var(--space-surface-alt));
+  box-shadow: var(--shadow-md);
+}
+.rr-hero-body { position: relative; z-index: 1; padding: 1.75rem 1.25rem; max-width: 42rem; }
+@media (min-width: 640px) { .rr-hero-body { padding: 2.75rem 2.5rem; } }
+.rr-hero-img {
+  position: absolute; right: -3rem; bottom: -2rem; width: 17rem; max-width: 55%;
+  opacity: 0.9; pointer-events: none;
+}
+@media (max-width: 639px) { .rr-hero-img { opacity: 0.22; width: 13rem; } }
+.rr-hero-search {
+  margin-top: 1.25rem; display: flex; gap: 0.5rem; max-width: 34rem;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 999px;
+  padding: 0.3rem; box-shadow: var(--shadow-sm);
+}
+.rr-hero-search input {
+  flex: 1; min-width: 0; border: 0; background: transparent; padding: 0 0.9rem;
+  font-size: 1rem; color: var(--text); outline: none;
+}
+.rr-hero-stats { margin-top: 1.5rem; display: flex; gap: 2rem; }
+.rr-hero-stats dt { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent2-dark); }
+.rr-hero-stats dd { font-family: Georgia, serif; font-size: 1.6rem; font-weight: 700; line-height: 1.1; }
+.rr-recipe-placeholder {
+  height: 11rem; width: 100%; display: flex; flex-direction: column; gap: 0.4rem;
+  align-items: center; justify-content: center;
+  background: linear-gradient(140deg, var(--space-surface-alt), var(--bg));
+  color: var(--dim); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+}
+.rr-recipe-placeholder img { width: 3.5rem; height: 3.5rem; border-radius: 1rem; object-fit: cover; opacity: 0.85; }
+.rr-recipe-placeholder-lg { height: 16rem; border-radius: var(--radius); box-shadow: var(--shadow-md); }
+.rr-recipe-placeholder-lg img { width: 6rem; height: 6rem; border-radius: 1.5rem; }
+.rr-step-num {
+  flex-shrink: 0; width: 1.9rem; height: 1.9rem; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--accent); color: #fff; font-weight: 700; font-size: 0.9rem;
+}

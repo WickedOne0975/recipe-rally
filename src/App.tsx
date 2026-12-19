@@ -509,7 +509,8 @@ function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialM
 }
 
 type View =
-  | { kind: "discover" }
+  | { kind: "home" }
+  | { kind: "discover"; query?: string }
   | { kind: "recipe"; id: number }
   | { kind: "planner" }
   | { kind: "shopping" }
@@ -532,8 +533,10 @@ type View =
 // (or a restricted WebView) never breaks in-app navigation.
 function viewToPath(v: View): string {
   switch (v.kind) {
+    case "home":
+      return "/";
     case "discover":
-      return "/discover";
+      return v.query ? `/discover?q=${encodeURIComponent(v.query)}` : "/discover";
     case "recipe":
       return `/recipe/${v.id}`;
     case "planner":
@@ -562,7 +565,11 @@ function viewToPath(v: View): string {
 /** Parse an address-bar path back into a view. Returns null for unknown paths. */
 function pathToView(pathname: string, search: string): View | null {
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === "/" || path === "/index.html" || path === "/discover") return { kind: "discover" };
+  if (path === "/" || path === "/index.html") return { kind: "home" };
+  if (path === "/discover") {
+    const q = new URLSearchParams(search).get("q");
+    return q ? { kind: "discover", query: q } : { kind: "discover" };
+  }
   if (path === "/planner") return { kind: "planner" };
   if (path === "/shopping") return { kind: "shopping" };
   if (path === "/community") return { kind: "feed" };
@@ -969,8 +976,9 @@ function RecipeCardView({ recipe, onOpen }: { recipe: RecipeCard; onOpen: () => 
       {recipe.image_url ? (
         <img src={recipe.image_url} alt={recipe.title} className="rr-recipe-photo h-44 w-full object-cover" loading="lazy" />
       ) : (
-        <div className="flex h-44 w-full items-center justify-center bg-[var(--space-surface-alt)] text-4xl" aria-hidden>
-          🍽️
+        <div className="rr-recipe-placeholder" aria-hidden>
+          <img src="/logo.webp" alt="" />
+          <span>{recipe.category}</span>
         </div>
       )}
       <div className="p-3">
@@ -1002,7 +1010,10 @@ function RecipeCardView({ recipe, onOpen }: { recipe: RecipeCard; onOpen: () => 
             <span className="text-sm text-[var(--dim)]">No ratings yet</span>
           )}
           {!recipe.imported && (
-            <span className="text-xs text-[var(--dim)]">
+            <span className="flex items-center gap-1.5 text-xs text-[var(--dim)]">
+              <span className="rr-avatar h-6 w-6 text-[10px]">
+                {recipe.author_avatar_url ? <img src={recipe.author_avatar_url} alt="" /> : recipe.author_name.slice(0, 1)}
+              </span>
               by {recipe.author_name}
               <TesterTitleChip title={recipe.author_title} />
             </span>
@@ -1018,18 +1029,152 @@ function RecipeCardView({ recipe, onOpen }: { recipe: RecipeCard; onOpen: () => 
   );
 }
 
-// ---------- discover ----------
+// ---------- home (Phase B) ----------
+// Social-recipe style front door: hero search, featured + latest recipe
+// grids, featured chefs, community counts and a join call to action.
+// Layout patterns only — original code and Rally imagery.
+function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
+  const [query, setQuery] = useState("");
+  const home = useQuery({ queryKey: ["home"], queryFn: () => api.homeData(), staleTime: 5 * 60 * 1000 });
+  const counts = home.data?.counts;
+  return (
+    <div>
+      <section className="rr-hero">
+        <img src="/rally-celebration.png" alt="" className="rr-hero-img" aria-hidden />
+        <div className="rr-hero-body">
+          <p className="rr-eyebrow">The social kitchen for home cooks</p>
+          <h1 className="font-display text-4xl font-bold sm:text-5xl">
+            Cook. Share. <span className="text-[var(--accent)]">Rally.</span>
+          </h1>
+          <p className="mt-3 max-w-xl leading-relaxed text-[var(--dim)]">
+            Thousands of recipes from home cooks, menus you plan together, and
+            shopping lists that build themselves. Free to join.
+          </p>
+          <form
+            className="rr-hero-search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              go({ kind: "discover", query: query.trim() || undefined });
+            }}
+          >
+            <input
+              aria-label="Search recipes"
+              placeholder="Search recipes, ingredients, cuisines…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <button type="submit" className={btnPrimary}>Search</button>
+          </form>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" className={btnPrimary} onClick={() => go({ kind: "discover" })}>
+              Browse recipes
+            </button>
+            {!signedIn && (
+              <button type="button" className={btnGhost} onClick={() => go({ kind: "auth", mode: "up" })}>
+                Join free
+              </button>
+            )}
+            <button type="button" className={btnGhost} onClick={() => go({ kind: "testers" })}>
+              Become a tester
+            </button>
+          </div>
+          {counts && (
+            <dl className="rr-hero-stats">
+              <div><dt>Recipes</dt><dd>{counts.recipes.toLocaleString()}</dd></div>
+              <div><dt>Cooks</dt><dd>{counts.cooks.toLocaleString()}</dd></div>
+              <div><dt>Categories</dt><dd>{counts.categories.toLocaleString()}</dd></div>
+            </dl>
+          )}
+        </div>
+      </section>
+
+      {home.isPending && <p className="mt-6 text-[var(--dim)]">Loading the kitchen…</p>}
+      {home.error && <p className="mt-6 text-[var(--accent)]">Couldn't load recipes. Pull to retry.</p>}
+
+      {(home.data?.featured.length ?? 0) > 0 && (
+        <section className="mt-8">
+          <p className="rr-eyebrow">Hand-picked from the cookbook</p>
+          <h2 className="rr-section-title mb-4">Featured recipes</h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {home.data?.featured.map((r) => (
+              <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {(home.data?.chefs.length ?? 0) > 0 && (
+        <section className="mt-10">
+          <p className="rr-eyebrow">Cooks to follow</p>
+          <h2 className="rr-section-title mb-4">Featured chefs</h2>
+          <div className="flex gap-3 overflow-x-auto pb-2">
+            {home.data?.chefs.map((c) => (
+              <div key={c.id} className="rr-card flex w-36 shrink-0 flex-col items-center p-4 text-center">
+                <span className="rr-avatar h-16 w-16 text-xl">
+                  {c.avatar_url ? <img src={c.avatar_url} alt="" /> : c.name.slice(0, 1)}
+                </span>
+                <p className="mt-2 font-display font-semibold">{c.name}</p>
+                <p className="text-xs text-[var(--dim)]">
+                  {c.recipe_count} recipe{c.recipe_count === 1 ? "" : "s"}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {(home.data?.latest.length ?? 0) > 0 && (
+        <section className="mt-10">
+          <p className="rr-eyebrow">Fresh from the community</p>
+          <h2 className="rr-section-title mb-4">Latest recipes</h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {home.data?.latest.map((r) => (
+              <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
+            ))}
+          </div>
+          <div className="mt-6 text-center">
+            <button type="button" className={btnPrimary} onClick={() => go({ kind: "discover" })}>
+              See all recipes
+            </button>
+          </div>
+        </section>
+      )}
+
+      {!signedIn && (
+        <section className="rr-card mt-10 p-6 text-center" style={{ borderTop: "4px solid var(--accent2)" }}>
+          <h2 className="font-display text-2xl font-bold">Join the Rally</h2>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[var(--dim)]">
+            Add your family recipes, plan the week's menus with your crew, and
+            let the shopping list write itself.
+          </p>
+          <button type="button" className={`${btnPrimary} mt-4`} onClick={() => go({ kind: "auth", mode: "up" })}>
+            Create my free account
+          </button>
+        </section>
+      )}
+    </div>
+  );
+}
+
+// ---------- discover / recipes (Phase B) ----------
+const PAGE_SIZE = 24;
 function Discover({
   go,
   adsOff,
   signedIn,
+  initialQuery = "",
 }: {
   go: (v: View) => void;
   adsOff: boolean;
   signedIn: boolean;
+  initialQuery?: string;
 }) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState("All");
+  const [area, setArea] = useState("All");
+  const [maxTime, setMaxTime] = useState(0);
+  const [sort, setSort] = useState<"rated" | "newest" | "az" | "quickest">("rated");
+  const [visible, setVisible] = useState(PAGE_SIZE);
   const [diets, setDiets] = useState<("keto" | "gluten-free")[]>([]);
   const recipes = useQuery({
     queryKey: ["recipes", query, category, diets],
@@ -1037,6 +1182,23 @@ function Discover({
   });
   const toggleDiet = (d: "keto" | "gluten-free") =>
     setDiets((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
+  useEffect(() => setVisible(PAGE_SIZE), [query, category, area, maxTime, sort, diets]);
+  const areas = useMemo(
+    () => [...new Set((recipes.data?.recipes ?? []).map((r) => r.area).filter(Boolean))].sort(),
+    [recipes.data],
+  );
+  const shown = useMemo(() => {
+    const list = (recipes.data?.recipes ?? []).filter(
+      (r) => (area === "All" || r.area === area) && (maxTime === 0 || (r.time_minutes !== null && r.time_minutes <= maxTime)),
+    );
+    const sorted = [...list];
+    if (sort === "newest") sorted.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id);
+    else if (sort === "az") sorted.sort((a, b) => a.title.localeCompare(b.title));
+    else if (sort === "quickest")
+      sorted.sort((a, b) => (a.time_minutes ?? 9999) - (b.time_minutes ?? 9999));
+    else sorted.sort((a, b) => (b.avg_rating ?? 0) - (a.avg_rating ?? 0) || b.review_count - a.review_count || b.id - a.id);
+    return sorted;
+  }, [recipes.data, area, maxTime, sort]);
   const today = todayStr();
   const todaysPlans = useQuery({
     queryKey: ["plans", today, today],
@@ -1052,16 +1214,6 @@ function Discover({
 
   return (
     <div>
-      <section className="rr-card mb-5 p-4" style={{ borderTop: "4px solid var(--accent)" }}>
-        <h2 className="font-display text-lg font-semibold">Help test Recipe Rally</h2>
-        <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-          The Android app launches January 1st — try it first and tell us what to fix.
-        </p>
-        <button type="button" className={`${btnPrimary} mt-3`} onClick={() => go({ kind: "testers" })}>
-          Become a tester
-        </button>
-      </section>
-
       {(todaysPlans.data?.plans.length ?? 0) > 0 && (
         <section className="mb-5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--space-surface-alt)] p-3">
           <h2 className="font-display text-base font-semibold">On today's menu</h2>
@@ -1095,74 +1247,127 @@ function Discover({
         </button>
       </div>
 
-      {recipes.data && recipes.data.categories.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Filter by category">
-          {["All", ...recipes.data.categories].map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setCategory(c)}
-              aria-pressed={category === c}
-              className={`rr-chip ${category === c ? "rr-chip-active" : ""}`}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Filter by diet">
-        {(["keto", "gluten-free"] as const).map((d) => (
-          <button
-            key={d}
-            type="button"
-            onClick={() => toggleDiet(d)}
-            aria-pressed={diets.includes(d)}
-            className={`rr-chip ${diets.includes(d) ? "rr-chip-active" : ""}`}
-          >
-            {d === "keto" ? "Keto" : "Gluten-free"}
-          </button>
-        ))}
-        <span className="text-xs text-[var(--dim)]">
-          Tags come from the ingredients listed — a starting point, not a medical guarantee.
-        </span>
-      </div>
-
-      {/* On the web this is the ad slot (a placeholder until AdMob is live).
-          On native Android the real AdMob banner is pinned to the bottom of
-          the screen by the app shell, so this box is hidden there. */}
-      {!isNative && !adsOff && (
-        <div
-          className="mt-4 rounded-[var(--radius)] border border-dashed border-[var(--border)] p-3 text-center text-sm text-[var(--dim)]"
-          aria-label="Advertisement placeholder"
-        >
-          Ad · Free plan — cooking-related ads appear here. Pro removes them.
-        </div>
-      )}
-
-      {recipes.isPending && <p className="mt-6 text-[var(--dim)]">Loading recipes…</p>}
-      {recipes.error && <p className="mt-6 text-[var(--accent)]">Couldn't load recipes. Pull to retry.</p>}
-      {recipes.data && recipes.data.recipes.length === 0 && (
-        <div className="mt-8 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
-          <p className="font-display text-lg font-semibold">The cookbook is still empty</p>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            Load the starter library of community recipes from TheMealDB, or add your own first recipe.
-          </p>
-          <div className="mt-4 flex flex-wrap justify-center gap-2">
-            <button type="button" className={btnPrimary} disabled={seed.isPending} onClick={() => (signedIn ? seed.mutate() : go({ kind: "auth" }))}>
-              {seed.isPending ? "Loading library…" : "Load community recipes"}
-            </button>
-            <button type="button" className={btnGhost} onClick={() => go(signedIn ? { kind: "form", id: null } : { kind: "auth" })}>
-              Add your own recipe
-            </button>
+      <div className="mt-4 grid gap-5 lg:grid-cols-[220px_1fr]">
+        <aside className="rr-card h-fit p-4" aria-label="Recipe filters">
+          <h2 className="font-display text-base font-semibold">Filter &amp; sort</h2>
+          <label className="mt-3 block">
+            <span className="rr-label">Sort by</span>
+            <select aria-label="Sort recipes" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} className={inputCls}>
+              <option value="rated">Best rated</option>
+              <option value="newest">Newest</option>
+              <option value="az">A–Z</option>
+              <option value="quickest">Quickest</option>
+            </select>
+          </label>
+          <label className="mt-3 block">
+            <span className="rr-label">Cuisine</span>
+            <select aria-label="Filter by cuisine" value={area} onChange={(e) => setArea(e.target.value)} className={inputCls}>
+              <option>All</option>
+              {areas.map((a) => (
+                <option key={a}>{a}</option>
+              ))}
+            </select>
+          </label>
+          <label className="mt-3 block">
+            <span className="rr-label">Max time</span>
+            <select aria-label="Filter by max time" value={maxTime} onChange={(e) => setMaxTime(Number(e.target.value))} className={inputCls}>
+              <option value={0}>Any time</option>
+              <option value={15}>15 min or less</option>
+              <option value={30}>30 min or less</option>
+              <option value={60}>1 hour or less</option>
+            </select>
+          </label>
+          <div className="mt-4">
+            <span className="rr-label">Diet</span>
+            <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="Filter by diet">
+              {(["keto", "gluten-free"] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => toggleDiet(d)}
+                  aria-pressed={diets.includes(d)}
+                  className={`rr-chip ${diets.includes(d) ? "rr-chip-active" : ""}`}
+                >
+                  {d === "keto" ? "Keto" : "Gluten-free"}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-[var(--dim)]">
+              Tags come from the ingredients listed — a starting point, not a medical guarantee.
+            </p>
           </div>
-          {seedError && <p className="mt-2 text-sm text-[var(--accent)]">{seedError}</p>}
+          {recipes.data && recipes.data.categories.length > 0 && (
+            <div className="mt-4">
+              <span className="rr-label">Category</span>
+              <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="Filter by category">
+                {["All", ...recipes.data.categories].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setCategory(c)}
+                    aria-pressed={category === c}
+                    className={`rr-chip ${category === c ? "rr-chip-active" : ""}`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </aside>
+
+        <div>
+          {!isNative && !adsOff && (
+            <div
+              className="mb-4 rounded-[var(--radius)] border border-dashed border-[var(--border)] p-3 text-center text-sm text-[var(--dim)]"
+              aria-label="Advertisement placeholder"
+            >
+              Ad · Free plan — cooking-related ads appear here. Pro removes them.
+            </div>
+          )}
+          {recipes.isPending && <p className="mt-6 text-[var(--dim)]">Loading recipes…</p>}
+          {recipes.error && <p className="mt-6 text-[var(--accent)]">Couldn't load recipes. Pull to retry.</p>}
+          {recipes.data && shown.length === 0 && (
+            <div className="mt-2 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
+              <p className="font-display text-lg font-semibold">
+                {recipes.data.recipes.length === 0 ? "The cookbook is still empty" : "No recipes match those filters"}
+              </p>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                {recipes.data.recipes.length === 0
+                  ? "Load the starter library of community recipes from TheMealDB, or add your own first recipe."
+                  : "Try a different search, category or diet filter."}
+              </p>
+              {recipes.data.recipes.length === 0 && (
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  <button type="button" className={btnPrimary} disabled={seed.isPending} onClick={() => (signedIn ? seed.mutate() : go({ kind: "auth" }))}>
+                    {seed.isPending ? "Loading library…" : "Load community recipes"}
+                  </button>
+                  <button type="button" className={btnGhost} onClick={() => go(signedIn ? { kind: "form", id: null } : { kind: "auth" })}>
+                    Add your own recipe
+                  </button>
+                </div>
+              )}
+              {seedError && <p className="mt-2 text-sm text-[var(--accent)]">{seedError}</p>}
+            </div>
+          )}
+          {shown.length > 0 && (
+            <p className="mb-3 text-sm text-[var(--dim)]" aria-live="polite">
+              Showing {Math.min(visible, shown.length).toLocaleString()} of {shown.length.toLocaleString()} recipes
+            </p>
+          )}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {shown.slice(0, visible).map((r) => (
+              <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
+            ))}
+          </div>
+          {visible < shown.length && (
+            <div className="mt-6 text-center">
+              <button type="button" className={btnPrimary} onClick={() => setVisible((v) => v + PAGE_SIZE)}>
+                Show more recipes
+              </button>
+            </div>
+          )}
         </div>
-      )}
-      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {recipes.data?.recipes.map((r) => (
-          <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
-        ))}
       </div>
     </div>
   );
@@ -1180,8 +1385,49 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
   const [planMeal, setPlanMeal] = useState("Dinner");
   const [planAdded, setPlanAdded] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [favorite, setFavorite] = useState(false);
+  const [shareNote, setShareNote] = useState("");
+  const [checked, setChecked] = useState<Set<number>>(new Set());
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("rr-favorites") ?? "[]") as number[];
+      setFavorite(saved.includes(id));
+    } catch {
+      setFavorite(false);
+    }
+  }, [id]);
+  const toggleFavorite = () => {
+    try {
+      const saved = new Set(JSON.parse(localStorage.getItem("rr-favorites") ?? "[]") as number[]);
+      if (saved.has(id)) saved.delete(id);
+      else saved.add(id);
+      localStorage.setItem("rr-favorites", JSON.stringify([...saved]));
+      setFavorite(saved.has(id));
+    } catch {
+      setFavorite((f) => !f);
+    }
+  };
+  const shareRecipe = async () => {
+    const url = `${SITE_URL}/recipe/${id}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: recipe?.title ?? "Recipe Rally", url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setShareNote("Link copied — paste it anywhere to share.");
+    } catch {
+      setShareNote(url);
+    }
+  };
 
   const recipe = detail.data?.recipe;
+  const related = useQuery({
+    queryKey: ["related", recipe?.category, id],
+    queryFn: () => api.listRecipes({ query: "", category: recipe?.category ?? "All" }),
+    enabled: Boolean(recipe),
+    staleTime: 5 * 60 * 1000,
+  });
   useEffect(() => {
     if (recipe && servings === null) setServings(recipe.servings);
   }, [recipe, servings]);
@@ -1298,8 +1544,13 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
       <button type="button" className="mb-3 text-sm font-medium text-[var(--accent)]" onClick={() => go({ kind: "discover" })}>
         ← All recipes
       </button>
-      {recipe.image_url && (
-        <img src={recipe.image_url} alt={recipe.title} className="h-64 w-full rounded-[var(--radius)] object-cover sm:h-80" />
+      {recipe.image_url ? (
+        <img src={recipe.image_url} alt={recipe.title} className="h-64 w-full rounded-[var(--radius)] object-cover shadow-[var(--shadow-md)] sm:h-96" />
+      ) : (
+        <div className="rr-recipe-placeholder rr-recipe-placeholder-lg" aria-hidden>
+          <img src="/logo.webp" alt="" />
+          <span>{recipe.category}</span>
+        </div>
       )}
       <h1 className="font-display mt-4 text-3xl font-bold">{recipe.title}</h1>
       <p className="mt-1 text-[var(--dim)]">
@@ -1315,11 +1566,48 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
         {recipe.time_minutes ? ` · ${recipe.time_minutes} min` : ""}
       </p>
       {recipe.imported && <p className="mt-0.5 text-sm text-[var(--dim)]">{IMPORTED_ADDED_BY}</p>}
-      {!recipe.mine && !recipe.imported && signedIn && (
-        <div className="mt-2">
-          <FollowButton userId={recipe.owner_key} showCount />
+      <div className="mt-3 flex flex-wrap gap-2" aria-label="Recipe facts">
+        <span className="rr-chip">{recipe.category}</span>
+        {recipe.area && <span className="rr-chip">{recipe.area}</span>}
+        {recipe.time_minutes ? <span className="rr-chip">⏱ {recipe.time_minutes} min</span> : null}
+        <span className="rr-chip">🍽 {recipe.servings} servings</span>
+      </div>
+      <div className="rr-card mt-4 flex flex-wrap items-center gap-3 p-4">
+        <span className="rr-avatar h-14 w-14 text-lg">
+          {recipe.imported ? (
+            <img src="/logo.webp" alt="" />
+          ) : recipe.author_avatar_url ? (
+            <img src={recipe.author_avatar_url} alt="" />
+          ) : (
+            recipe.author_name.slice(0, 1)
+          )}
+        </span>
+        <div className="min-w-40 flex-1">
+          <p className="text-xs font-semibold tracking-wide text-[var(--dim)] uppercase">
+            {recipe.imported ? "From the community cookbook" : "Recipe by"}
+          </p>
+          <p className="font-display text-lg font-semibold">
+            {recipe.imported ? "Hempy, Recipe Rally AI" : recipe.author_name}
+            {!recipe.imported && <TesterTitleChip title={recipe.author_title} />}
+          </p>
+          {recipe.imported && (
+            <p className="text-xs text-[var(--dim)]">under guidance of James Killion · Source: {sourceLabel(recipe.source)}</p>
+          )}
         </div>
-      )}
+        {!recipe.mine && !recipe.imported && signedIn && <FollowButton userId={recipe.owner_key} showCount />}
+      </div>
+      <div className="no-print mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" className={favorite ? btnPrimary : btnGhost} aria-pressed={favorite} onClick={toggleFavorite}>
+          {favorite ? "♥ Saved" : "♡ Save"}
+        </button>
+        <button type="button" className={btnGhost} onClick={() => window.print()}>
+          Print
+        </button>
+        <button type="button" className={btnGhost} onClick={shareRecipe}>
+          Share
+        </button>
+        {shareNote && <span className="text-sm text-[var(--dim)]">{shareNote}</span>}
+      </div>
       {(recipe.keto || recipe.gluten_free) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {recipe.keto && (
@@ -1461,12 +1749,30 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
         </div>
         <ul className="mt-3 space-y-1.5">
           {recipe.ingredients.map((ing, i) => (
-            <li key={i} className="flex gap-2 border-b border-[var(--border)] pb-1.5 last:border-0">
-              <span className="min-w-24 font-medium">{scaleMeasure(ing.measure, factor)}</span>
-              <span>{ing.name}</span>
+            <li key={i} className="border-b border-[var(--border)] pb-1.5 last:border-0">
+              <label className="flex cursor-pointer items-baseline gap-2.5">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 shrink-0 translate-y-0.5 accent-[var(--accent2)]"
+                  checked={checked.has(i)}
+                  onChange={() =>
+                    setChecked((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(i)) next.delete(i);
+                      else next.add(i);
+                      return next;
+                    })
+                  }
+                />
+                <span className={`min-w-24 font-medium ${checked.has(i) ? "text-[var(--dim)] line-through" : ""}`}>
+                  {scaleMeasure(ing.measure, factor)}
+                </span>
+                <span className={checked.has(i) ? "text-[var(--dim)] line-through" : ""}>{ing.name}</span>
+              </label>
             </li>
           ))}
         </ul>
+        <p className="mt-2 text-xs text-[var(--dim)]">Tap an ingredient to check it off as you cook.</p>
       </section>
 
       {perServing && totals && (
@@ -1499,14 +1805,17 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
 
       <section className="mt-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
         <h2 className="font-display text-xl font-semibold">Method</h2>
-        <div className="mt-2 space-y-3 leading-relaxed">
+        <ol className="mt-3 space-y-3 leading-relaxed">
           {recipe.instructions
             .split(/\r?\n+/)
             .filter((p) => p.trim())
             .map((p, i) => (
-              <p key={i}>{p.trim()}</p>
+              <li key={i} className="flex gap-3">
+                <span className="rr-step-num" aria-hidden>{i + 1}</span>
+                <p className="pt-0.5">{p.trim()}</p>
+              </li>
             ))}
-        </div>
+        </ol>
       </section>
 
       {signedIn ? (
@@ -1611,6 +1920,21 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
           </p>
         )}
       </section>
+
+      {(related.data?.recipes.filter((r) => r.id !== id).length ?? 0) > 0 && (
+        <section className="no-print mt-8">
+          <p className="rr-eyebrow">More {recipe.category.toLowerCase()} ideas</p>
+          <h2 className="rr-section-title mb-4">Related recipes</h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {related.data?.recipes
+              .filter((r) => r.id !== id)
+              .slice(0, 3)
+              .map((r) => (
+                <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
+              ))}
+          </div>
+        </section>
+      )}
     </article>
   );
 }
@@ -3764,7 +4088,7 @@ function GroupView({ id, go, signedIn }: { id: number; go: (v: View) => void; si
 
 type NavItem = { kind: View["kind"]; label: string };
 const NAV_ITEMS: NavItem[] = [
-  { kind: "discover", label: "Home" },
+  { kind: "home", label: "Home" },
   { kind: "discover", label: "Recipes" },
   { kind: "feed", label: "Community" },
   { kind: "groups", label: "Groups" },
@@ -3815,7 +4139,7 @@ function SiteHeader({
   });
   const name = profile.data?.display_name ?? "Cook";
   const isActive = (item: NavItem) =>
-    item.label === "Recipes" ? false : view.kind === item.kind ||
+    view.kind === item.kind ||
     (item.kind === "groups" && view.kind === "group") ||
     (item.kind === "discover" && view.kind === "recipe");
   return (
@@ -3823,7 +4147,7 @@ function SiteHeader({
       <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2 sm:px-4">
         <button
           type="button"
-          onClick={() => go({ kind: "discover" })}
+          onClick={() => go({ kind: "home" })}
           className="flex shrink-0 cursor-pointer items-center gap-2"
           aria-label="Recipe Rally home"
         >
@@ -3901,7 +4225,7 @@ function SiteHeader({
                       onClick={async () => {
                         setMenuOpen(false);
                         await supabase.auth.signOut();
-                        go({ kind: "discover" });
+                        go({ kind: "home" });
                       }}
                     >
                       Sign out
@@ -3961,7 +4285,7 @@ function SiteHeader({
 function SiteFooter({ go }: { go: (v: View) => void }) {
   const year = new Date().getFullYear();
   const links: { label: string; view: View }[] = [
-    { label: "Home", view: { kind: "discover" } },
+    { label: "Home", view: { kind: "home" } },
     { label: "Recipes", view: { kind: "discover" } },
     { label: "Community", view: { kind: "feed" } },
     { label: "Groups", view: { kind: "groups" } },
@@ -4038,7 +4362,7 @@ function SiteFooter({ go }: { go: (v: View) => void }) {
 function MobileTabBar({ view, go }: { view: View; go: (v: View) => void }) {
   if (isNative) return null;
   const items: NavItem[] = [
-    { kind: "discover", label: "Home" },
+    { kind: "home", label: "Home" },
     { kind: "feed", label: "Community" },
     { kind: "groups", label: "Groups" },
     { kind: "planner", label: "Planner" },
@@ -4051,7 +4375,7 @@ function MobileTabBar({ view, go }: { view: View; go: (v: View) => void }) {
         const active =
           view.kind === item.kind ||
           (item.kind === "groups" && view.kind === "group") ||
-          (item.kind === "discover" && view.kind === "recipe");
+          (item.kind === "home" && view.kind === "recipe");
         return (
           <button
             key={item.label}
@@ -4328,7 +4652,7 @@ function Testers({ signedIn, go }: { signedIn: boolean; go: (v: View) => void })
 export function App() {
   // Open the view the address bar points at (deep link), not always Discover.
   const [view, setView] = useState<View>(
-    () => pathToView(window.location.pathname, window.location.search) ?? { kind: "discover" },
+    () => pathToView(window.location.pathname, window.location.search) ?? { kind: "home" },
   );
   const [proPreview, setProPreview] = useState(false);
   // Real Pro ownership (native purchase). On the web this stays false and
@@ -4354,7 +4678,7 @@ export function App() {
       }
     }
     const onPop = () => {
-      setView(pathToView(window.location.pathname, window.location.search) ?? { kind: "discover" });
+      setView(pathToView(window.location.pathname, window.location.search) ?? { kind: "home" });
       window.scrollTo({ top: 0 });
     };
     window.addEventListener("popstate", onPop);
@@ -4447,7 +4771,10 @@ export function App() {
       <div aria-hidden className="safe-area-top" />
       <SiteHeader view={view} go={go} signedIn={session.signedIn} ready={session.ready} />
       <main className={`mx-auto max-w-6xl px-3 pt-5 sm:px-4 ${isNative ? "pb-10" : "pb-24 sm:pb-10"}`}>
-        {view.kind === "discover" && <Discover go={go} adsOff={adsOff} signedIn={session.signedIn} />}
+        {view.kind === "home" && <Home go={go} signedIn={session.signedIn} />}
+        {view.kind === "discover" && (
+          <Discover key={view.query ?? ""} go={go} adsOff={adsOff} signedIn={session.signedIn} initialQuery={view.query ?? ""} />
+        )}
         {view.kind === "recipe" && <RecipeDetail key={view.id} id={view.id} go={go} signedIn={session.signedIn} />}
         {view.kind === "planner" && <Planner go={go} signedIn={session.signedIn} />}
         {view.kind === "shopping" && <Shopping signedIn={session.signedIn} />}
@@ -4459,7 +4786,7 @@ export function App() {
         {view.kind === "form" && <RecipeForm id={view.id} go={go} signedIn={session.signedIn} />}
         {view.kind === "print" && <PrintView mode={view.mode} from={view.from} to={view.to} go={go} />}
         {view.kind === "auth" && (
-          <AuthView key={view.mode ?? "in"} initialMode={view.mode ?? "in"} onDone={() => go({ kind: "discover" })} />
+          <AuthView key={view.mode ?? "in"} initialMode={view.mode ?? "in"} onDone={() => go({ kind: "home" })} />
         )}
       </main>
       {view.kind !== "print" && <SiteFooter go={go} />}

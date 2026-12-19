@@ -97,6 +97,12 @@ export function recipeDescription(recipe: RecipeDescriptionInput): string {
 
 /** Titles + descriptions for the tab pages (paths in src/App.tsx viewToPath). */
 export const PAGE_META: Record<string, PageMeta> = {
+  home: {
+    title: "Recipe Rally — Cook, Share, Rally",
+    description:
+      "The social kitchen for home cooks: share recipes, follow cooks you love, plan menus and build shopping lists together. Free to join.",
+    url: `${SITE_URL}/`,
+  },
   discover: {
     title: "Discover recipes | Recipe Rally",
     description:

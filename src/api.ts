@@ -38,6 +38,7 @@ export type RecipeCard = {
   source: string;
   owner_key: string;
   author_name: string;
+  author_avatar_url: string | null;
   author_title: string | null;
   // True for recipes owned by the community profile (the imported
   // Wikibooks/TheMealDB library). The UI shows those as "Added by Hempy,
@@ -308,10 +309,15 @@ async function ensureProfile(): Promise<{ id: string; display_name: string }> {
   return data as { id: string; display_name: string };
 }
 
-async function authorNames(): Promise<Map<string, string>> {
-  const { data, error } = await supabase.from("profiles").select("id, display_name");
+async function authorProfiles(): Promise<Map<string, { name: string; avatar_url: string | null }>> {
+  const { data, error } = await supabase.from("profiles").select("id, display_name, avatar_path");
   if (error) fail(error.message);
-  return new Map((data as SupabaseRow[]).map((p) => [p["id"] as string, p["display_name"] as string]));
+  return new Map(
+    (data as SupabaseRow[]).map((p) => [
+      p["id"] as string,
+      { name: p["display_name"] as string, avatar_url: photoUrl(p["avatar_path"] as string | null) },
+    ]),
+  );
 }
 
 // Tester titles, shown with usernames across the app. Returns an empty
@@ -450,6 +456,7 @@ async function buildShareItems(args: {
 async function toCard(
   row: SupabaseRow,
   authorName: string,
+  authorAvatarUrl: string | null,
   authorTitle: string | null,
   myId: string | null,
   ratings: Map<number, { sum: number; count: number }>,
@@ -468,6 +475,7 @@ async function toCard(
     source: row["source"] as string,
     owner_key: row["owner_id"] as string,
     author_name: authorName,
+    author_avatar_url: authorAvatarUrl,
     author_title: authorTitle,
     imported: row["owner_id"] === COMMUNITY_ID,
     avg_rating: avg,
@@ -482,10 +490,9 @@ async function toCard(
 async function ratingsFor(recipeIds: number[]): Promise<Map<number, { sum: number; count: number }>> {
   const map = new Map<number, { sum: number; count: number }>();
   if (recipeIds.length === 0) return map;
-  const { data, error } = await supabase
-    .from("reviews")
-    .select("recipe_id, rating")
-    .in("recipe_id", recipeIds);
+  // For the full library, one unfiltered read beats a 3,600-id .in() URL.
+  const base = supabase.from("reviews").select("recipe_id, rating");
+  const { data, error } = recipeIds.length > 500 ? await base : await base.in("recipe_id", recipeIds);
   if (error) fail(error.message);
   for (const r of data as SupabaseRow[]) {
     const id = r["recipe_id"] as number;
@@ -580,11 +587,11 @@ export const api = {
     const myId = await currentUserId();
     const { data, error } = await supabase
       .from("recipes")
-      .select("*")
+      .select("id, title, category, area, servings, time_minutes, image_path, source, owner_id, ingredients, created_at")
       .order("created_at", { ascending: false });
     if (error) fail(error.message);
     const rows = (data ?? []) as SupabaseRow[];
-    const names = await authorNames();
+    const names = await authorProfiles();
     const testerTitleMap = await testerTitles();
     const ratings = await ratingsFor(rows.map((r) => r["id"] as number));
     const categories = [...new Set(rows.map((r) => r["category"] as string))].sort();
@@ -610,7 +617,8 @@ export const api = {
       cards.push(
         await toCard(
           row,
-          names.get(row["owner_id"] as string) ?? "Unknown cook",
+          names.get(row["owner_id"] as string)?.name ?? "Unknown cook",
+          names.get(row["owner_id"] as string)?.avatar_url ?? null,
           testerTitleMap.get(row["owner_id"] as string) ?? null,
           myId,
           ratings,
@@ -621,18 +629,80 @@ export const api = {
     return { recipes: cards, categories };
   },
 
+  // Home page (Phase B): featured + latest recipes, featured chefs and
+  // community counts in one light read (no ingredients/instructions).
+  async homeData(): Promise<{
+    featured: RecipeCard[];
+    latest: RecipeCard[];
+    chefs: { id: string; name: string; avatar_url: string | null; recipe_count: number }[];
+    counts: { recipes: number; cooks: number; categories: number };
+  }> {
+    const myId = await currentUserId();
+    const { data, error } = await supabase
+      .from("recipes")
+      .select("id, title, category, area, servings, time_minutes, image_path, source, owner_id, created_at")
+      .order("created_at", { ascending: false });
+    if (error) fail(error.message);
+    const rows = (data ?? []) as SupabaseRow[];
+    const names = await authorProfiles();
+    const testerTitleMap = await testerTitles();
+    const ratings = await ratingsFor(rows.map((r) => r["id"] as number));
+    const cards: RecipeCard[] = [];
+    for (const row of rows) {
+      cards.push(
+        await toCard(
+          { ...row, ingredients: [] },
+          names.get(row["owner_id"] as string)?.name ?? "Unknown cook",
+          names.get(row["owner_id"] as string)?.avatar_url ?? null,
+          testerTitleMap.get(row["owner_id"] as string) ?? null,
+          myId,
+          ratings,
+        ),
+      );
+    }
+    const featured = cards
+      .filter((c) => c.image_url)
+      .sort((a, b) => (b.avg_rating ?? 0) - (a.avg_rating ?? 0) || b.review_count - a.review_count || b.id - a.id)
+      .slice(0, 6);
+    const latest = [...cards]
+      .sort((a, b) => Number(a.imported) - Number(b.imported) || b.created_at.localeCompare(a.created_at))
+      .slice(0, 6);
+    const byOwner = new Map<string, number>();
+    for (const c of cards) if (!c.imported) byOwner.set(c.owner_key, (byOwner.get(c.owner_key) ?? 0) + 1);
+    const chefs = [...byOwner.entries()]
+      .map(([id, recipe_count]) => ({
+        id,
+        name: names.get(id)?.name ?? "Unknown cook",
+        avatar_url: names.get(id)?.avatar_url ?? null,
+        recipe_count,
+      }))
+      .sort((a, b) => b.recipe_count - a.recipe_count)
+      .slice(0, 8);
+    return {
+      featured,
+      latest,
+      chefs,
+      counts: {
+        recipes: cards.length,
+        cooks: names.size,
+        categories: new Set(cards.map((c) => c.category)).size,
+      },
+    };
+  },
+
   async getRecipe(args: { id: number }): Promise<RecipeDetail> {
     const { id } = z.object({ id: z.number().int().positive() }).parse(args);
     const myId = await currentUserId();
     const { data, error } = await supabase.from("recipes").select("*").eq("id", id).single();
     if (error || !data) fail("Recipe not found.");
     const row = data as SupabaseRow;
-    const names = await authorNames();
+    const names = await authorProfiles();
     const testerTitleMap = await testerTitles();
     const ratings = await ratingsFor([id]);
     const card = await toCard(
       row,
-      names.get(row["owner_id"] as string) ?? "Unknown cook",
+      names.get(row["owner_id"] as string)?.name ?? "Unknown cook",
+      names.get(row["owner_id"] as string)?.avatar_url ?? null,
       testerTitleMap.get(row["owner_id"] as string) ?? null,
       myId,
       ratings,
