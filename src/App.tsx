@@ -18,6 +18,7 @@ import {
   type Tester,
   type BlogCategory,
   type BlogPost,
+  type TranslatedPayload,
 } from "./api";
 import { downscalePhoto } from "./lib/photos";
 import { hideBannerAd, initAds, removeBannerAd, showBannerAd } from "./lib/ads";
@@ -27,6 +28,7 @@ import { isNative } from "./lib/native";
 import { loadPro, savePro } from "./lib/pro";
 import { PAGE_META, SITE_URL, recipeDescription, setPageMeta } from "./lib/meta";
 import { isConfigured, supabase } from "./supabase";
+import { LANGUAGES, isLang, t, useI18n, type Lang } from "./lib/i18n";
 
 type Photo = { dataBase64: string; mimeType: string };
 
@@ -142,7 +144,7 @@ function ResetPasswordView({ onDone }: { onDone: () => void }) {
                 onClick={() => setShowPassword(!showPassword)}
                 className="rr-password-toggle"
               >
-                {showPassword ? "Hide" : "Show"}
+                {showPassword ? t("Hide") : t("Show")}
               </button>
             </div>
           </label>
@@ -165,7 +167,7 @@ function ResetPasswordView({ onDone }: { onDone: () => void }) {
                 onClick={() => setShowConfirm(!showConfirm)}
                 className="rr-password-toggle"
               >
-                {showConfirm ? "Hide" : "Show"}
+                {showConfirm ? t("Hide") : t("Show")}
               </button>
             </div>
           </label>
@@ -324,7 +326,7 @@ function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialM
         <div className="p-6">
         <img src="/logo.webp" alt="Recipe Rally" className="mx-auto h-20 w-20 rounded-3xl object-cover shadow-sm" />
         <h1 className="font-display mt-3 text-center text-3xl font-bold">
-          {mode === "in" ? "Welcome back, cook" : "Join Recipe Rally"}
+          {mode === "in" ? t("Welcome back, cook") : t("Join Recipe Rally")}
         </h1>
         <p className="mt-1 text-center text-sm text-[var(--dim)]">
           {mode === "in"
@@ -339,18 +341,14 @@ function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialM
               aria-selected={mode === "in"}
               className={mode === "in" ? "rr-auth-tab-active" : ""}
               onClick={() => { setMode("in"); setConfirmPassword(""); setError(""); }}
-            >
-              Sign in
-            </button>
+            >{t("Sign in")}</button>
             <button
               type="button"
               role="tab"
               aria-selected={mode === "up"}
               className={mode === "up" ? "rr-auth-tab-active" : ""}
               onClick={() => { setMode("up"); setConfirmPassword(""); setError(""); }}
-            >
-              Join free
-            </button>
+            >{t("Join free")}</button>
           </div>
         )}
         {forgot ? (
@@ -359,7 +357,7 @@ function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialM
               Enter the email you signed up with and we&apos;ll send you a link to set a new password.
             </p>
             <label className="block">
-              <span className="rr-label">Email</span>
+              <span className="rr-label">{t("Email")}</span>
               <input
                 type="email"
                 aria-label="Email"
@@ -402,7 +400,7 @@ function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialM
         <form className="mt-4 space-y-3" onSubmit={submit}>
           {mode === "up" && (
             <label className="block">
-              <span className="rr-label">Display name</span>
+              <span className="rr-label">{t("Display name")}</span>
               <input
                 aria-label="Display name"
                 value={name}
@@ -414,7 +412,7 @@ function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialM
             </label>
           )}
           <label className="block">
-            <span className="rr-label">Email</span>
+            <span className="rr-label">{t("Email")}</span>
             <input
               type="email"
               aria-label="Email"
@@ -426,7 +424,7 @@ function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialM
             />
           </label>
           <label className="block">
-            <span className="rr-label">Password</span>
+            <span className="rr-label">{t("Password")}</span>
             <div className="relative">
               <input
                 type={showPassword ? "text" : "password"}
@@ -444,7 +442,7 @@ function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialM
                 onClick={() => setShowPassword(!showPassword)}
                 className="rr-password-toggle"
               >
-                {showPassword ? "Hide" : "Show"}
+                {showPassword ? t("Hide") : t("Show")}
               </button>
             </div>
           </label>
@@ -456,13 +454,11 @@ function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialM
                 setForgot(true);
                 setError("");
               }}
-            >
-              Forgot password?
-            </button>
+            >{t("Forgot password?")}</button>
           )}
           {mode === "up" && (
             <label className="block">
-              <span className="rr-label">Confirm password</span>
+              <span className="rr-label">{t("Confirm password")}</span>
               <div className="relative">
                 <input
                   type={showConfirm ? "text" : "password"}
@@ -480,7 +476,7 @@ function AuthView({ onDone, initialMode = "in" }: { onDone: () => void; initialM
                   onClick={() => setShowConfirm(!showConfirm)}
                   className="rr-password-toggle"
                 >
-                  {showConfirm ? "Hide" : "Show"}
+                  {showConfirm ? t("Hide") : t("Show")}
                 </button>
               </div>
             </label>
@@ -807,7 +803,7 @@ function FollowButton({ userId, showCount = false }: { userId: string; showCount
         disabled={busy}
         onClick={() => (info.data.following ? unfollow.mutate() : follow.mutate())}
       >
-        {info.data.following ? "Following ✓" : "Follow"}
+        {info.data.following ? `${t("Following")} ✓` : t("Follow")}
       </button>
       {showCount && (
         <span className="text-sm text-[var(--dim)]">
@@ -815,6 +811,100 @@ function FollowButton({ userId, showCount = false }: { userId: string; showCount
         </span>
       )}
     </span>
+  );
+}
+
+
+// Language picker (Phase F): header + profile. Choice persists on the
+// device (localStorage) and on the profile when signed in (migration
+// 0012); Arabic flips the layout to RTL via document.dir.
+function LanguagePicker({ signedIn, compact = false }: { signedIn: boolean; compact?: boolean }) {
+  const { lang, setLang } = useI18n();
+  useEffect(() => {
+    if (!signedIn) return;
+    let cancelled = false;
+    api.getLanguage().then((saved) => {
+      if (!cancelled && isLang(saved) && saved !== lang) setLang(saved);
+    }).catch(() => null);
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedIn]);
+  return (
+    <label className="flex items-center gap-1.5" title={t("Language")}>
+      <span aria-hidden className="text-base">🌍</span>
+      <span className="sr-only">{t("Language")}</span>
+      <select
+        aria-label={t("Language")}
+        value={lang}
+        onChange={(e) => {
+          const next = e.target.value as Lang;
+          setLang(next);
+          if (signedIn) void api.setLanguage({ language: next });
+        }}
+        className={`cursor-pointer rounded-full border border-[var(--border)] bg-[var(--surface)] py-1.5 pr-2 pl-2.5 text-sm font-medium shadow-sm ${compact ? "max-w-28" : ""}`}
+      >
+        {LANGUAGES.map((l) => (
+          <option key={l.code} value={l.code}>
+            {l.native}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+// Translate button for recipe/blog CONTENT (Phase F). The server
+// endpoint translates and caches; until the Google key is configured
+// it answers "setup" and we show the friendly message.
+function ContentTranslate({
+  entityType,
+  entityId,
+  onTranslated,
+}: {
+  entityType: "recipe" | "blog";
+  entityId: number;
+  onTranslated: (payload: TranslatedPayload | null) => void;
+}) {
+  const { lang } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [showing, setShowing] = useState(false);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    setShowing(false);
+    setNote("");
+    onTranslated(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang, entityId]);
+  const run = async () => {
+    if (showing) {
+      setShowing(false);
+      setNote("");
+      onTranslated(null);
+      return;
+    }
+    if (lang === "en") {
+      setNote(t("Pick a language first") + " 🌍");
+      return;
+    }
+    setBusy(true);
+    setNote("");
+    const result = await api.translateContent({ entity_type: entityType, entity_id: entityId, lang });
+    setBusy(false);
+    if (result.status === "ok") {
+      setShowing(true);
+      setNote(t("Translated with Google Translate"));
+      onTranslated(result.payload);
+    } else {
+      setNote(result.status === "setup" ? t("Translation is being set up — check back soon.") : result.message);
+    }
+  };
+  return (
+    <>
+      <button type="button" className={btnGhost} disabled={busy} onClick={run} aria-pressed={showing}>
+        🌍 {busy ? t("Translating…") : showing ? t("Show original") : t("Translate")}
+      </button>
+      {note && <span className="text-sm text-[var(--dim)]">{note}</span>}
+    </>
   );
 }
 
@@ -1069,7 +1159,7 @@ function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
       <section className="rr-hero">
         <img src="/rally-celebration.png" alt="" className="rr-hero-img" aria-hidden />
         <div className="rr-hero-body">
-          <p className="rr-eyebrow">The social kitchen for home cooks</p>
+          <p className="rr-eyebrow">{t("The social kitchen for home cooks")}</p>
           <h1 className="font-display text-4xl font-bold sm:text-5xl">
             Cook. Share. <span className="text-[var(--accent)]">Rally.</span>
           </h1>
@@ -1086,20 +1176,16 @@ function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
           >
             <input
               aria-label="Search recipes"
-              placeholder="Search recipes, ingredients, cuisines…"
+              placeholder={t("Search recipes, ingredients, cuisines…")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <button type="submit" className={btnPrimary}>Search</button>
+            <button type="submit" className={btnPrimary}>{t("Search")}</button>
           </form>
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" className={btnPrimary} onClick={() => go({ kind: "discover" })}>
-              Browse recipes
-            </button>
+            <button type="button" className={btnPrimary} onClick={() => go({ kind: "discover" })}>{t("Browse recipes")}</button>
             {!signedIn && (
-              <button type="button" className={btnGhost} onClick={() => go({ kind: "auth", mode: "up" })}>
-                Join free
-              </button>
+              <button type="button" className={btnGhost} onClick={() => go({ kind: "auth", mode: "up" })}>{t("Join free")}</button>
             )}
             <button type="button" className={btnGhost} onClick={() => go({ kind: "testers" })}>
               Become a tester
@@ -1107,21 +1193,21 @@ function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
           </div>
           {counts && (
             <dl className="rr-hero-stats">
-              <div><dt>Recipes</dt><dd>{counts.recipes.toLocaleString()}</dd></div>
-              <div><dt>Cooks</dt><dd>{counts.cooks.toLocaleString()}</dd></div>
-              <div><dt>Categories</dt><dd>{counts.categories.toLocaleString()}</dd></div>
+              <div><dt>{t("Recipes")}</dt><dd>{counts.recipes.toLocaleString()}</dd></div>
+              <div><dt>{t("Cooks")}</dt><dd>{counts.cooks.toLocaleString()}</dd></div>
+              <div><dt>{t("Categories")}</dt><dd>{counts.categories.toLocaleString()}</dd></div>
             </dl>
           )}
         </div>
       </section>
 
-      {home.isPending && <p className="mt-6 text-[var(--dim)]">Loading the kitchen…</p>}
-      {home.error && <p className="mt-6 text-[var(--accent)]">Couldn't load recipes. Pull to retry.</p>}
+      {home.isPending && <p className="mt-6 text-[var(--dim)]">{t("Loading the kitchen…")}</p>}
+      {home.error && <p className="mt-6 text-[var(--accent)]">{t("Couldn't load recipes. Pull to retry.")}</p>}
 
       {(home.data?.featured.length ?? 0) > 0 && (
         <section className="mt-8">
-          <p className="rr-eyebrow">Hand-picked from the cookbook</p>
-          <h2 className="rr-section-title mb-4">Featured recipes</h2>
+          <p className="rr-eyebrow">{t("Hand-picked from the cookbook")}</p>
+          <h2 className="rr-section-title mb-4">{t("Featured recipes")}</h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {home.data?.featured.map((r) => (
               <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
@@ -1132,8 +1218,8 @@ function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
 
       {(home.data?.chefs.length ?? 0) > 0 && (
         <section className="mt-10">
-          <p className="rr-eyebrow">Cooks to follow</p>
-          <h2 className="rr-section-title mb-4">Featured chefs</h2>
+          <p className="rr-eyebrow">{t("Cooks to follow")}</p>
+          <h2 className="rr-section-title mb-4">{t("Featured chefs")}</h2>
           <div className="flex gap-3 overflow-x-auto pb-2">
             {home.data?.chefs.map((c) => (
               <button key={c.id} type="button" onClick={() => go({ kind: "cook", userId: c.id })} className="rr-card flex w-36 shrink-0 flex-col items-center p-4 text-center">
@@ -1152,8 +1238,8 @@ function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
 
       {(home.data?.latest.length ?? 0) > 0 && (
         <section className="mt-10">
-          <p className="rr-eyebrow">Fresh from the community</p>
-          <h2 className="rr-section-title mb-4">Latest recipes</h2>
+          <p className="rr-eyebrow">{t("Fresh from the community")}</p>
+          <h2 className="rr-section-title mb-4">{t("Latest recipes")}</h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {home.data?.latest.map((r) => (
               <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
@@ -1169,8 +1255,8 @@ function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
 
       {(blog.data?.posts.length ?? 0) > 0 && (
         <section className="mt-10">
-          <p className="rr-eyebrow">Stories from the kitchen</p>
-          <h2 className="rr-section-title mb-4">From the blog</h2>
+          <p className="rr-eyebrow">{t("Stories from the kitchen")}</p>
+          <h2 className="rr-section-title mb-4">{t("From the blog")}</h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {blog.data?.posts.map((p) => (
               <BlogCard key={p.id} post={p} go={go} />
@@ -1186,7 +1272,7 @@ function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
 
       {!signedIn && (
         <section className="rr-card mt-10 p-6 text-center" style={{ borderTop: "4px solid var(--accent2)" }}>
-          <h2 className="font-display text-2xl font-bold">Join the Rally</h2>
+          <h2 className="font-display text-2xl font-bold">{t("Join the Rally")}</h2>
           <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[var(--dim)]">
             Add your family recipes, plan the week's menus with your crew, and
             let the shopping list write itself.
@@ -1280,11 +1366,11 @@ function Discover({
       )}
 
       <p className="rr-eyebrow">From the community cookbook</p>
-      <h1 className="rr-section-title mb-4">Recipes</h1>
+      <h1 className="rr-section-title mb-4">{t("Recipes")}</h1>
       <div className="flex gap-2">
         <input
           aria-label="Search recipes"
-          placeholder="Search recipes, ingredients, cuisines…"
+          placeholder={t("Search recipes, ingredients, cuisines…")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           className={inputCls}
@@ -1298,34 +1384,34 @@ function Discover({
         <aside className="rr-card h-fit p-4" aria-label="Recipe filters">
           <h2 className="font-display text-base font-semibold">Filter &amp; sort</h2>
           <label className="mt-3 block">
-            <span className="rr-label">Sort by</span>
+            <span className="rr-label">{t("Sort by")}</span>
             <select aria-label="Sort recipes" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} className={inputCls}>
-              <option value="rated">Best rated</option>
-              <option value="newest">Newest</option>
+              <option value="rated">{t("Best rated")}</option>
+              <option value="newest">{t("Newest")}</option>
               <option value="az">A–Z</option>
-              <option value="quickest">Quickest</option>
+              <option value="quickest">{t("Quickest")}</option>
             </select>
           </label>
           <label className="mt-3 block">
-            <span className="rr-label">Cuisine</span>
+            <span className="rr-label">{t("Cuisine")}</span>
             <select aria-label="Filter by cuisine" value={area} onChange={(e) => setArea(e.target.value)} className={inputCls}>
-              <option>All</option>
+              <option value="All">{t("All")}</option>
               {areas.map((a) => (
                 <option key={a}>{a}</option>
               ))}
             </select>
           </label>
           <label className="mt-3 block">
-            <span className="rr-label">Max time</span>
+            <span className="rr-label">{t("Max time")}</span>
             <select aria-label="Filter by max time" value={maxTime} onChange={(e) => setMaxTime(Number(e.target.value))} className={inputCls}>
-              <option value={0}>Any time</option>
+              <option value={0}>{t("Any time")}</option>
               <option value={15}>15 min or less</option>
               <option value={30}>30 min or less</option>
               <option value={60}>1 hour or less</option>
             </select>
           </label>
           <div className="mt-4">
-            <span className="rr-label">Diet</span>
+            <span className="rr-label">{t("Diet")}</span>
             <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="Filter by diet">
               {(["keto", "gluten-free"] as const).map((d) => (
                 <button
@@ -1344,17 +1430,17 @@ function Discover({
             </p>
           </div>
           <label className="mt-4 block">
-            <span className="rr-label">Must include ingredient</span>
+            <span className="rr-label">{t("Must include ingredient")}</span>
             <input aria-label="Must include ingredient" placeholder="e.g. chicken, garlic" value={includeIng} onChange={(e) => setIncludeIng(e.target.value)} className={inputCls} />
           </label>
           <label className="mt-3 block">
-            <span className="rr-label">Leave out ingredient</span>
+            <span className="rr-label">{t("Leave out ingredient")}</span>
             <input aria-label="Leave out ingredient" placeholder="e.g. peanuts" value={excludeIng} onChange={(e) => setExcludeIng(e.target.value)} className={inputCls} />
           </label>
           <p className="mt-1.5 text-xs text-[var(--dim)]">Separate with commas. Handy for allergies and using up what's in the fridge.</p>
           {recipes.data && recipes.data.categories.length > 0 && (
             <div className="mt-4">
-              <span className="rr-label">Category</span>
+              <span className="rr-label">{t("Category")}</span>
               <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="Filter by category">
                 {["All", ...recipes.data.categories].map((c) => (
                   <button
@@ -1381,8 +1467,8 @@ function Discover({
               Ad · Free plan — cooking-related ads appear here. Pro removes them.
             </div>
           )}
-          {recipes.isPending && <p className="mt-6 text-[var(--dim)]">Loading recipes…</p>}
-          {recipes.error && <p className="mt-6 text-[var(--accent)]">Couldn't load recipes. Pull to retry.</p>}
+          {recipes.isPending && <p className="mt-6 text-[var(--dim)]">{t("Loading recipes…")}</p>}
+          {recipes.error && <p className="mt-6 text-[var(--accent)]">{t("Couldn't load recipes. Pull to retry.")}</p>}
           {recipes.data && shown.length === 0 && (
             <div className="mt-2 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
               <p className="font-display text-lg font-semibold">
@@ -1418,9 +1504,7 @@ function Discover({
           </div>
           {visible < shown.length && (
             <div className="mt-6 text-center">
-              <button type="button" className={btnPrimary} onClick={() => setVisible((v) => v + PAGE_SIZE)}>
-                Show more recipes
-              </button>
+              <button type="button" className={btnPrimary} onClick={() => setVisible((v) => v + PAGE_SIZE)}>{t("Show more recipes")}</button>
             </div>
           )}
         </div>
@@ -1443,6 +1527,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [favorite, setFavorite] = useState(false);
   const [shareNote, setShareNote] = useState("");
+  const [translated, setTranslated] = useState<TranslatedPayload | null>(null);
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const accountFavs = useQuery({
     queryKey: ["favorite-ids"],
@@ -1574,22 +1659,20 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
     },
   });
 
-  if (detail.isPending) return <p className="text-[var(--dim)]">Loading recipe…</p>;
+  if (detail.isPending) return <p className="text-[var(--dim)]">{t("Loading recipe…")}</p>;
   if (detail.error || !recipe) {
     const isNotFound = detail.error instanceof Error && /not found/i.test(detail.error.message);
     if (isNotFound) {
       return (
         <main className="mx-auto max-w-5xl px-3 py-8">
-          <h1 className="font-display text-2xl font-bold">Recipe not found</h1>
+          <h1 className="font-display text-2xl font-bold">{t("Recipe not found")}</h1>
           <p className="mt-2 text-[var(--dim)]">This recipe doesn&apos;t exist or was removed.</p>
           <p className="mt-4">
             <button
               type="button"
               onClick={() => go({ kind: "discover" })}
               className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white"
-            >
-              Browse recipes
-            </button>
+            >{t("Browse recipes")}</button>
           </p>
         </main>
       );
@@ -1624,7 +1707,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
           <span>{recipe.category}</span>
         </div>
       )}
-      <h1 className="font-display mt-4 text-3xl font-bold">{recipe.title}</h1>
+      <h1 className="font-display mt-4 text-3xl font-bold">{translated?.title || recipe.title}</h1>
       <p className="mt-1 text-[var(--dim)]">
         {recipe.category}
         {recipe.area ? ` · ${recipe.area}` : ""}
@@ -1641,14 +1724,14 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
       <div className="mt-3 flex flex-wrap gap-2" aria-label="Recipe facts">
         <span className="rr-chip">{recipe.category}</span>
         {recipe.area && <span className="rr-chip">{recipe.area}</span>}
-        {recipe.prep_minutes ? <span className="rr-chip">Prep {recipe.prep_minutes} min</span> : null}
-        {recipe.cook_minutes ? <span className="rr-chip">Cook {recipe.cook_minutes} min</span> : null}
+        {recipe.prep_minutes ? <span className="rr-chip">{t("Prep")} {recipe.prep_minutes} min</span> : null}
+        {recipe.cook_minutes ? <span className="rr-chip">{t("Cook")} {recipe.cook_minutes} min</span> : null}
         {!recipe.prep_minutes && !recipe.cook_minutes && recipe.time_minutes ? (
           <span className="rr-chip">⏱ {recipe.time_minutes} min</span>
         ) : null}
         {recipe.difficulty && <span className="rr-chip">{recipe.difficulty}</span>}
         {recipe.status === "draft" && <span className="rr-chip rr-chip-active">Draft — only you can see this</span>}
-        <span className="rr-chip">🍽 {recipe.servings} servings</span>
+        <span className="rr-chip">🍽 {recipe.servings} {t("servings")}</span>
       </div>
       <div className="rr-card mt-4 flex flex-wrap items-center gap-3 p-4">
         <span className="rr-avatar h-14 w-14 text-lg">
@@ -1682,14 +1765,11 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
       </div>
       <div className="no-print mt-3 flex flex-wrap items-center gap-2">
         <button type="button" className={favorite ? btnPrimary : btnGhost} aria-pressed={favorite} onClick={toggleFavorite}>
-          {favorite ? "♥ Saved" : "♡ Save"}
+          {favorite ? `♥ ${t("Saved")}` : `♡ ${t("Save")}`}
         </button>
-        <button type="button" className={btnGhost} onClick={() => window.print()}>
-          Print
-        </button>
-        <button type="button" className={btnGhost} onClick={shareRecipe}>
-          Share
-        </button>
+        <button type="button" className={btnGhost} onClick={() => window.print()}>{t("Print")}</button>
+        <button type="button" className={btnGhost} onClick={shareRecipe}>{t("Share")}</button>
+        <ContentTranslate entityType="recipe" entityId={recipe.id} onTranslated={setTranslated} />
         {shareNote && <span className="text-sm text-[var(--dim)]">{shareNote}</span>}
       </div>
       {(recipe.keto || recipe.gluten_free) && (
@@ -1717,7 +1797,9 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
           <span className="text-sm text-[var(--dim)]">Not rated yet — be the first to cook it.</span>
         )}
       </div>
-      {recipe.description && <p className="mt-3 leading-relaxed">{recipe.description}</p>}
+      {(translated?.description || recipe.description) && (
+        <p className="mt-3 leading-relaxed">{translated?.description || recipe.description}</p>
+      )}
       {(recipe.source_url || recipe.imported) && (
         <p className="mt-2 text-sm text-[var(--dim)]">
           Source:{" "}
@@ -1733,9 +1815,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
 
       {recipe.mine && (
         <div className="mt-4 flex flex-wrap gap-2">
-          <button type="button" className={btnGhost} onClick={() => go({ kind: "form", id: recipe.id })}>
-            Edit recipe
-          </button>
+          <button type="button" className={btnGhost} onClick={() => go({ kind: "form", id: recipe.id })}>{t("Edit recipe")}</button>
           <button
             type="button"
             className={btnGhost}
@@ -1758,7 +1838,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
                 addReport.mutate();
               }}
             >
-              <h3 className="font-display text-lg font-semibold">Report this recipe</h3>
+              <h3 className="font-display text-lg font-semibold">{t("Report this recipe")}</h3>
               <label className="mt-2 block">
                 <span className="rr-label">What's wrong?</span>
                 <select
@@ -1791,9 +1871,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
                 <button type="submit" className={btnPrimary} disabled={addReport.isPending}>
                   Submit report
                 </button>
-                <button type="button" className={btnGhost} onClick={() => setShowReport(false)}>
-                  Cancel
-                </button>
+                <button type="button" className={btnGhost} onClick={() => setShowReport(false)}>{t("Cancel")}</button>
               </div>
             </form>
           ) : (
@@ -1801,16 +1879,14 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
               type="button"
               className={btnGhost}
               onClick={() => (signedIn ? setShowReport(true) : go({ kind: "auth" }))}
-            >
-              Report this recipe
-            </button>
+            >{t("Report this recipe")}</button>
           )}
         </div>
       )}
 
       <section className="mt-6 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display text-xl font-semibold">Ingredients</h2>
+          <h2 className="font-display text-xl font-semibold">{t("Ingredients")}</h2>
           <div className="flex items-center gap-2" aria-label="Adjust servings">
             <button
               type="button"
@@ -1820,7 +1896,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
             >
               −
             </button>
-            <span className="min-w-20 text-center text-sm font-medium">{shownServings} servings</span>
+            <span className="min-w-20 text-center text-sm font-medium">{shownServings} {t("servings")}</span>
             <button
               type="button"
               aria-label="More servings"
@@ -1851,7 +1927,9 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
                 <span className={`min-w-24 font-medium ${checked.has(i) ? "text-[var(--dim)] line-through" : ""}`}>
                   {scaleMeasure(ing.measure, factor)}
                 </span>
-                <span className={checked.has(i) ? "text-[var(--dim)] line-through" : ""}>{ing.name}</span>
+                <span className={checked.has(i) ? "text-[var(--dim)] line-through" : ""}>
+                  {translated?.ingredient_names?.[i] || ing.name}
+                </span>
               </label>
             </li>
           ))}
@@ -1861,7 +1939,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
 
       {perServing && totals && (
         <section className="mt-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
-          <h2 className="font-display text-xl font-semibold">Nutrition per serving</h2>
+          <h2 className="font-display text-xl font-semibold">{t("Nutrition per serving")}</h2>
           <p className="text-sm text-[var(--dim)]">
             Estimated from USDA FoodData Central reference values for {perServing.matched} of {perServing.total}{" "}
             ingredients. Per-serving values stay the same when you change the serving count — only the ingredient
@@ -1888,9 +1966,9 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
       )}
 
       <section className="mt-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
-        <h2 className="font-display text-xl font-semibold">Method</h2>
+        <h2 className="font-display text-xl font-semibold">{t("Method")}</h2>
         <ol className="mt-3 space-y-3 leading-relaxed">
-          {recipe.instructions
+          {(translated?.instructions || recipe.instructions)
             .split(/\r?\n+/)
             .filter((p) => p.trim())
             .map((p, i) => (
@@ -1909,29 +1987,27 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
 
       {signedIn ? (
         <section className="mt-4 rounded-[var(--radius)] border border-[var(--accent2)] bg-[var(--surface)] p-4">
-          <h2 className="font-display text-xl font-semibold">Add to your meal plan</h2>
+          <h2 className="font-display text-xl font-semibold">{t("Add to your meal plan")}</h2>
         <div className="mt-3 flex flex-wrap items-end gap-2">
           <label className="block">
-            <span className="rr-label">Day</span>
+            <span className="rr-label">{t("Day")}</span>
             <input type="date" aria-label="Plan day" value={planDate} onChange={(e) => setPlanDate(e.target.value)} className={inputCls} />
           </label>
           <label className="block">
-            <span className="rr-label">Meal</span>
+            <span className="rr-label">{t("Meal")}</span>
             <select aria-label="Plan meal" value={planMeal} onChange={(e) => setPlanMeal(e.target.value)} className={inputCls}>
               {["Breakfast", "Lunch", "Dinner", "Dessert", "Snack"].map((m) => (
                 <option key={m}>{m}</option>
               ))}
             </select>
           </label>
-          <button type="button" className={btnPrimary} disabled={addPlan.isPending} onClick={() => addPlan.mutate()}>
-            Add to plan
-          </button>
+          <button type="button" className={btnPrimary} disabled={addPlan.isPending} onClick={() => addPlan.mutate()}>{t("Add to plan")}</button>
         </div>
         {planAdded && <p className="mt-2 text-sm text-[var(--accent2)]">Added — its ingredients are on your shopping list for that week.</p>}
         </section>
       ) : (
         <section className="mt-4 rounded-[var(--radius)] border border-[var(--accent2)] bg-[var(--surface)] p-4">
-          <h2 className="font-display text-xl font-semibold">Add to your meal plan</h2>
+          <h2 className="font-display text-xl font-semibold">{t("Add to your meal plan")}</h2>
           <p className="mt-2 text-sm text-[var(--dim)]">Sign in to plan this meal and have its ingredients land on your shopping list.</p>
           <button type="button" className={`${btnPrimary} mt-3`} onClick={() => go({ kind: "auth" })}>
             Sign in — it's free
@@ -1940,7 +2016,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
       )}
 
       <section className="mt-6">
-        <h2 className="font-display text-xl font-semibold">Cooks' reviews</h2>
+        <h2 className="font-display text-xl font-semibold">{t("Cooks' reviews")}</h2>
         <div className="mt-3 space-y-3">
           {detail.data.reviews.length === 0 && (
             <p className="text-sm text-[var(--dim)]">No one has posted a cook yet. Yours could be the first photo on this recipe.</p>
@@ -1976,7 +2052,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
               if (rating > 0) addReview.mutate();
             }}
           >
-          <h3 className="font-display text-lg font-semibold">I made this</h3>
+          <h3 className="font-display text-lg font-semibold">{t("I made this")}</h3>
           <div className="mt-2">
             <StarPicker value={rating} onChange={setRating} />
           </div>
@@ -1995,9 +2071,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
           <div className="mt-3">
             <PhotoPicker label="Photo of your dish" photo={reviewPhoto} onChange={setReviewPhoto} />
           </div>
-          <button type="submit" className={`${btnPrimary} mt-3`} disabled={rating === 0 || addReview.isPending}>
-            Post review
-          </button>
+          <button type="submit" className={`${btnPrimary} mt-3`} disabled={rating === 0 || addReview.isPending}>{t("Post review")}</button>
           {rating === 0 && <span className="ml-2 text-sm text-[var(--dim)]">Pick a star rating first.</span>}
           </form>
         ) : (
@@ -2013,7 +2087,7 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
       {(related.data?.recipes.filter((r) => r.id !== id).length ?? 0) > 0 && (
         <section className="no-print mt-8">
           <p className="rr-eyebrow">More {recipe.category.toLowerCase()} ideas</p>
-          <h2 className="rr-section-title mb-4">Related recipes</h2>
+          <h2 className="rr-section-title mb-4">{t("Related recipes")}</h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {related.data?.recipes
               .filter((r) => r.id !== id)
@@ -2202,9 +2276,7 @@ function ShareMenuDialog({
               <button type="submit" className={btnPrimary} disabled={share.isPending}>
                 {share.isPending ? "Sharing…" : "Share menu"}
               </button>
-              <button type="button" className={btnGhost} onClick={onClose}>
-                Cancel
-              </button>
+              <button type="button" className={btnGhost} onClick={onClose}>{t("Cancel")}</button>
             </div>
           </form>
         )}
@@ -2284,9 +2356,9 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
 
   return (
     <div>
-      <p className="rr-eyebrow">Your week, planned</p>
+      <p className="rr-eyebrow">{t("Your week, planned")}</p>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="rr-section-title">Menu planner</h1>
+        <h1 className="rr-section-title">{t("Menu planner")}</h1>
         <div className="flex gap-2">
           <div className="flex rounded-lg border border-[var(--border)]" role="group" aria-label="Planner range">
             {(["week", "month"] as const).map((m) => (
@@ -2319,9 +2391,7 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
         <button type="button" className={btnGhost} aria-label="Next period" onClick={() => setAnchor(addDays(anchor, mode === "week" ? 7 : 28))}>
           →
         </button>
-        <button type="button" className="text-sm font-medium text-[var(--accent)]" onClick={() => setAnchor(todayStr())}>
-          Today
-        </button>
+        <button type="button" className="text-sm font-medium text-[var(--accent)]" onClick={() => setAnchor(todayStr())}>{t("Today")}</button>
       </div>
 
       <div className={`mt-4 grid gap-3 ${mode === "week" ? "md:grid-cols-2 xl:grid-cols-3" : "sm:grid-cols-2 lg:grid-cols-3"}`}>
@@ -2335,9 +2405,9 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
             >
               <h2 className="font-display text-base font-semibold">
                 {prettyDate(day)}
-                {isToday && <span className="ml-2 rounded-full bg-[var(--accent)] px-2 py-0.5 text-xs font-medium text-white">Today</span>}
+                {isToday && <span className="ml-2 rounded-full bg-[var(--accent)] px-2 py-0.5 text-xs font-medium text-white">{t("Today")}</span>}
               </h2>
-              {entries.length === 0 && <p className="mt-2 text-sm text-[var(--dim)]">Nothing planned.</p>}
+              {entries.length === 0 && <p className="mt-2 text-sm text-[var(--dim)]">{t("Nothing planned.")}</p>}
               <ul className="mt-2 space-y-2">
                 {entries.map((p) => (
                   <li key={p.id} className="flex items-center gap-2">
@@ -2347,9 +2417,7 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
                       <span className="block truncate text-sm font-medium">{p.recipe_title}</span>
                     </button>
                     <span className="text-xs text-[var(--dim)]">×{p.servings}</span>
-                    <button type="button" aria-label={`Share ${p.recipe_title} with a group`} className="px-1 text-xs font-medium text-[var(--accent)]" onClick={() => setShareFor(p.id)}>
-                      Share
-                    </button>
+                    <button type="button" aria-label={`Share ${p.recipe_title} with a group`} className="px-1 text-xs font-medium text-[var(--accent)]" onClick={() => setShareFor(p.id)}>{t("Share")}</button>
                     <button type="button" aria-label={`Remove ${p.recipe_title} from ${prettyDate(day)}`} className="px-2 text-[var(--dim)]" onClick={() => removePlan.mutate(p.id)}>
                       ✕
                     </button>
@@ -2365,7 +2433,7 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
                   }}
                 >
                   <label className="block">
-                    <span className="rr-label">Meal</span>
+                    <span className="rr-label">{t("Meal")}</span>
                     <select aria-label="Meal slot" value={mealLabel} onChange={(e) => setMealLabel(e.target.value)} className={inputCls}>
                       {[...MEAL_PRESETS, "Custom"].map((m) => (
                         <option key={m}>{m}</option>
@@ -2376,7 +2444,7 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
                     <input maxLength={40} aria-label="Custom meal name" placeholder="Name this meal — e.g. Meal prep, Game night" value={customMeal} onChange={(e) => setCustomMeal(e.target.value)} className={inputCls} />
                   )}
                   <label className="block">
-                    <span className="rr-label">Recipe</span>
+                    <span className="rr-label">{t("Recipe")}</span>
                     <select
                       aria-label="Recipe to plan"
                       value={recipeId}
@@ -2397,16 +2465,12 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
                     </select>
                   </label>
                   <label className="block">
-                    <span className="rr-label">Servings</span>
+                    <span className="rr-label">{t("Servings")}</span>
                     <input min={1} max={50} type="number" aria-label="Planned servings" value={servings} onChange={(e) => setServings(Number(e.target.value))} className={inputCls} />
                   </label>
                   <div className="flex gap-2">
-                    <button type="submit" className={btnPrimary} disabled={recipeId === 0 || addPlan.isPending}>
-                      Add
-                    </button>
-                    <button type="button" className={btnGhost} onClick={() => setAddFor(null)}>
-                      Cancel
-                    </button>
+                    <button type="submit" className={btnPrimary} disabled={recipeId === 0 || addPlan.isPending}>{t("Add")}</button>
+                    <button type="button" className={btnGhost} onClick={() => setAddFor(null)}>{t("Cancel")}</button>
                   </div>
                 </form>
               ) : (
@@ -2470,7 +2534,7 @@ function PrintView({ mode, from, to, go }: { mode: "week" | "month"; from: strin
           <section key={day} className="mt-4 border-b border-[var(--border)] pb-3">
             <h2 className="font-display text-lg font-semibold">{prettyDateLong(day)}</h2>
             {entries.length === 0 ? (
-              <p className="text-sm text-[var(--dim)]">Nothing planned.</p>
+              <p className="text-sm text-[var(--dim)]">{t("Nothing planned.")}</p>
             ) : (
               <ul className="mt-1 space-y-1">
                 {entries.map((p) => (
@@ -2529,13 +2593,11 @@ function Shopping({ signedIn }: { signedIn: boolean }) {
 
   return (
     <div>
-      <p className="rr-eyebrow">From your menu to the store</p>
+      <p className="rr-eyebrow">{t("From your menu to the store")}</p>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="rr-section-title">Shopping list</h1>
+        <h1 className="rr-section-title">{t("Shopping list")}</h1>
         <div className="no-print flex gap-2">
-          <button type="button" className={btnGhost} onClick={() => window.print()}>
-            Print list
-          </button>
+          <button type="button" className={btnGhost} onClick={() => window.print()}>{t("Print list")}</button>
           <button
             type="button"
             className={btnGhost}
@@ -2550,9 +2612,7 @@ function Shopping({ signedIn }: { signedIn: boolean }) {
                 // sharing cancelled
               }
             }}
-          >
-            Share list
-          </button>
+          >{t("Share list")}</button>
         </div>
       </div>
       <p className="mt-1 text-sm text-[var(--dim)]">
@@ -2604,10 +2664,10 @@ function Shopping({ signedIn }: { signedIn: boolean }) {
         prices to this app yet — and items are grouped by store section to walk the aisles in order.
       </p>
 
-      {list.isPending && <p className="mt-4 text-[var(--dim)]">Building your list…</p>}
+      {list.isPending && <p className="mt-4 text-[var(--dim)]">{t("Building your list…")}</p>}
       {data && data.item_count === 0 && (
         <div className="mt-6 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
-          <p className="font-display text-lg font-semibold">Nothing to buy yet</p>
+          <p className="font-display text-lg font-semibold">{t("Nothing to buy yet")}</p>
           <p className="mt-1 text-sm text-[var(--dim)]">Plan some meals for these days and their ingredients land here automatically — or add an item below.</p>
         </div>
       )}
@@ -2677,9 +2737,7 @@ function Shopping({ signedIn }: { signedIn: boolean }) {
       >
         <div className="flex gap-2">
           <input maxLength={80} aria-label="Add an item to the list" placeholder="Add an item — e.g. Paper towels" value={newItem} onChange={(e) => setNewItem(e.target.value)} className={inputCls} />
-          <button type="submit" className={btnPrimary} disabled={addCustom.isPending}>
-            Add
-          </button>
+          <button type="submit" className={btnPrimary} disabled={addCustom.isPending}>{t("Add")}</button>
         </div>
         {newItemError && <p className="mt-1 text-sm text-[var(--accent)]">{newItemError}</p>}
       </form>
@@ -2832,9 +2890,7 @@ function Feed({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
               <span className="flex items-center gap-2">
                 {!p.mine && signedIn && <FollowButton userId={p.author_key} />}
                 {p.mine && (
-                  <button type="button" className="text-sm text-[var(--dim)]" onClick={() => remove.mutate(p.id)}>
-                    Delete
-                  </button>
+                  <button type="button" className="text-sm text-[var(--dim)]" onClick={() => remove.mutate(p.id)}>{t("Delete")}</button>
                 )}
               </span>
             </div>
@@ -2951,7 +3007,7 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
   });
   const p: Profile | undefined = profile.data;
   if (!signedIn) return <AuthView onDone={() => go({ kind: "profile" })} />;
-  if (profile.isPending) return <p className="text-[var(--dim)]">Loading your profile…</p>;
+  if (profile.isPending) return <p className="text-[var(--dim)]">{t("Loading your profile…")}</p>;
   if (!p) return <p className="text-[var(--accent)]">Profile couldn't be loaded.</p>;
   const mine = (myRecipes.data?.recipes ?? []).filter((r) => r.mine);
   const joined = new Date(`${p.joined_date}T00:00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" });
@@ -3205,23 +3261,25 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
               }}
             >
               <label className="block">
-                <span className="rr-label">Display name</span>
+                <span className="rr-label">{t("Display name")}</span>
                 <input maxLength={80} aria-label="Display name" value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
                 {nameError && <span className="mt-1 block text-sm text-[var(--accent)]">{nameError}</span>}
               </label>
               <label className="block">
-                <span className="rr-label">Location</span>
+                <span className="rr-label">{t("Location")}</span>
                 <input maxLength={80} aria-label="Location" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g. Yakima, WA" className={inputCls} />
               </label>
               <label className="block">
-                <span className="rr-label">Bio</span>
+                <span className="rr-label">{t("Bio")}</span>
                 <textarea maxLength={500} aria-label="Bio" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Tell other cooks about yourself…" className={inputCls} />
               </label>
               <PhotoPicker label="Profile photo" photo={avatar} onChange={setAvatar} />
               <PhotoPicker label="Cover photo (wallpaper)" photo={cover} onChange={setCover} />
-              <button type="submit" className={btnPrimary} disabled={save.isPending}>
-                Save profile
-              </button>
+              <div className="block">
+                <span className="rr-label">{t("Language")}</span>
+                <LanguagePicker signedIn={signedIn} />
+              </div>
+              <button type="submit" className={btnPrimary} disabled={save.isPending}>{t("Save profile")}</button>
             </form>
           )}
         </div>
@@ -3266,11 +3324,11 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
       <div className="rr-tabs mt-6" role="tablist" aria-label="Profile sections">
         {(
           [
-            ["recipes", `Recipes (${mine.length})`],
-            ["favorites", "Favorites"],
-            ["blog", "Blog posts"],
-            ["activity", `Activity (${p.post_count})`],
-            ["groups", "Groups"],
+            ["recipes", `${t("Recipes")} (${mine.length})`],
+            ["favorites", t("Favorites")],
+            ["blog", t("Blog posts")],
+            ["activity", `${t("Activity")} (${p.post_count})`],
+            ["groups", t("Groups")],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -3412,9 +3470,7 @@ function FavoritesTab({ go }: { go: (v: View) => void }) {
     return (
       <p className="mt-4 text-sm text-[var(--dim)]">
         No saved recipes yet — tap ♡ Save on any recipe and it lands here.{" "}
-        <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "discover" })}>
-          Browse recipes
-        </button>
+        <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "discover" })}>{t("Browse recipes")}</button>
         .
       </p>
     );
@@ -3453,9 +3509,7 @@ function CookProfileView({ userId, go, signedIn }: { userId: string; go: (v: Vie
       <div className="rr-card mx-auto max-w-md p-6 text-center">
         <h1 className="font-display text-xl font-bold">Cook not found</h1>
         <p className="mt-2 text-sm text-[var(--dim)]">That profile doesn't exist (or the link is wrong).</p>
-        <button type="button" className={`${btnPrimary} mt-4`} onClick={() => go({ kind: "discover" })}>
-          Browse recipes
-        </button>
+        <button type="button" className={`${btnPrimary} mt-4`} onClick={() => go({ kind: "discover" })}>{t("Browse recipes")}</button>
       </div>
     );
   const theirs = (allRecipes.data?.recipes ?? []).filter((r) => r.owner_key === userId);
@@ -3512,10 +3566,10 @@ function CookProfileView({ userId, go, signedIn }: { userId: string; go: (v: Vie
       <div className="rr-tabs mt-6" role="tablist" aria-label="Cook sections">
         {(
           [
-            ["recipes", `Recipes (${theirs.length})`],
-            ["blog", "Blog posts"],
-            ["activity", `Activity (${p.post_count})`],
-            ["groups", "Groups"],
+            ["recipes", `${t("Recipes")} (${theirs.length})`],
+            ["blog", t("Blog posts")],
+            ["activity", `${t("Activity")} (${p.post_count})`],
+            ["groups", t("Groups")],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -3726,7 +3780,7 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
         )}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <label className="block">
-            <span className="rr-label">Category</span>
+            <span className="rr-label">{t("Category")}</span>
             <select aria-label="Recipe category" value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls}>
               {["Beef", "Chicken", "Pork", "Seafood", "Pasta", "Vegetarian", "Vegan", "Dessert", "Breakfast", "Side", "Starter", "Miscellaneous"].map((c) => (
                 <option key={c}>{c}</option>
@@ -3755,7 +3809,7 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
             <input min={0} max={1440} type="number" aria-label="Cook time in minutes" value={cookMinutes} onChange={(e) => setCookMinutes(e.target.value)} className={inputCls} />
           </label>
           <label className="block">
-            <span className="rr-label">Servings</span>
+            <span className="rr-label">{t("Servings")}</span>
             <input min={1} max={50} type="number" aria-label="Recipe servings" value={servings} onChange={(e) => setServings(Number(e.target.value))} className={inputCls} />
           </label>
         </div>
@@ -3782,7 +3836,7 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
       </section>
 
       <section className="rr-card p-4 sm:p-5" aria-label="Ingredients">
-        <h2 className="font-display text-lg font-semibold">Ingredients</h2>
+        <h2 className="font-display text-lg font-semibold">{t("Ingredients")}</h2>
         <div className="mt-3 space-y-2">
           {ingredients.map((ing, i) => (
             <div key={i} className="flex flex-wrap items-center gap-2">
@@ -3833,9 +3887,7 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
         <button type="button" className={btnGhost} disabled={save.isPending} onClick={() => submit("draft")}>
           Save as draft
         </button>
-        <button type="button" className={btnGhost} onClick={() => (id !== null ? go({ kind: "recipe", id }) : go({ kind: "discover" }))}>
-          Cancel
-        </button>
+        <button type="button" className={btnGhost} onClick={() => (id !== null ? go({ kind: "recipe", id }) : go({ kind: "discover" }))}>{t("Cancel")}</button>
       </div>
       <p className="text-xs text-[var(--dim)]">Drafts are private to you until you publish. Only share recipes that are yours to share.</p>
     </form>
@@ -3921,7 +3973,7 @@ function GroupsView({ go, signedIn }: { go: (v: View) => void; signedIn: boolean
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-display text-2xl font-bold">Groups</h1>
+        <h1 className="font-display text-2xl font-bold">{t("Groups")}</h1>
         <button type="button" className={btnPrimary} disabled={!available} onClick={() => setShowCreate(!showCreate)}>
           {showCreate ? "Close" : "+ Create a group"}
         </button>
@@ -4142,9 +4194,7 @@ function GroupListView({ group, myId }: { group: Group; myId: string | null }) {
         >
           <div className="flex gap-2">
             <input maxLength={80} aria-label="Add an item to the group list" placeholder="Add an item to the shared list…" value={newItem} onChange={(e) => setNewItem(e.target.value)} className={inputCls} />
-            <button type="submit" className={btnPrimary} disabled={add.isPending}>
-              Add
-            </button>
+            <button type="submit" className={btnPrimary} disabled={add.isPending}>{t("Add")}</button>
           </div>
           {newItemError && <p className="mt-1 text-sm text-[var(--accent)]">{newItemError}</p>}
         </form>
@@ -4449,9 +4499,7 @@ function GroupView({ id, go, signedIn }: { id: number; go: (v: View) => void; si
                   {followedNotMembers.map((p) => (
                     <li key={p.id} className="flex items-center gap-2 rounded-lg border border-[var(--border)] p-3">
                       <span className="flex-1 font-medium">{p.display_name}</span>
-                      <button type="button" className={btnPrimary} disabled={addMember.isPending} onClick={() => addMember.mutate(p.id)}>
-                        Add
-                      </button>
+                      <button type="button" className={btnPrimary} disabled={addMember.isPending} onClick={() => addMember.mutate(p.id)}>{t("Add")}</button>
                     </li>
                   ))}
                 </ul>
@@ -4469,9 +4517,7 @@ function GroupView({ id, go, signedIn }: { id: number; go: (v: View) => void; si
                 {searchNotMembers.map((p) => (
                   <li key={p.id} className="flex items-center gap-2 rounded-lg border border-[var(--border)] p-3">
                     <span className="flex-1 font-medium">{p.display_name}</span>
-                    <button type="button" className={btnPrimary} disabled={addMember.isPending} onClick={() => addMember.mutate(p.id)}>
-                      Add
-                    </button>
+                    <button type="button" className={btnPrimary} disabled={addMember.isPending} onClick={() => addMember.mutate(p.id)}>{t("Add")}</button>
                   </li>
                 ))}
               </ul>
@@ -4541,9 +4587,7 @@ function GroupView({ id, go, signedIn }: { id: number; go: (v: View) => void; si
                     <span />
                   )}
                   {p.mine && (
-                    <button type="button" className="text-sm text-[var(--dim)]" onClick={() => deletePost.mutate(p.id)}>
-                      Delete
-                    </button>
+                    <button type="button" className="text-sm text-[var(--dim)]" onClick={() => deletePost.mutate(p.id)}>{t("Delete")}</button>
                   )}
                 </div>
               </article>
@@ -4744,8 +4788,8 @@ function BlogView({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }
     <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="rr-eyebrow">Stories from the kitchen</p>
-          <h1 className="rr-section-title">The Recipe Rally Blog</h1>
+          <p className="rr-eyebrow">{t("Stories from the kitchen")}</p>
+          <h1 className="rr-section-title">{t("The Recipe Rally Blog")}</h1>
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
             Kitchen stories, family recipes and tips from our cooks. Anyone can read — members can write.
           </p>
@@ -4763,12 +4807,12 @@ function BlogView({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_280px]">
         <section aria-label="Blog posts">
-          {blog.isPending && <p className="text-[var(--dim)]">Loading the blog…</p>}
+          {blog.isPending && <p className="text-[var(--dim)]">{t("Loading the blog…")}</p>}
           {blog.error && <p className="text-[var(--accent)]">Couldn't load the blog. Pull to retry.</p>}
           {blog.data && posts.length === 0 && (
             <div className="rr-card p-8 text-center">
               <img src="/logo.webp" alt="" className="mx-auto h-16 w-16 rounded-2xl object-cover" />
-              <h2 className="font-display mt-3 text-xl font-bold">No blog posts yet — be the first</h2>
+              <h2 className="font-display mt-3 text-xl font-bold">{t("No blog posts yet — be the first")}</h2>
               <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[var(--dim)]">
                 {blog.data.available
                   ? "Tell us about the recipe your family asks for, the kitchen disaster you survived, or the trick that changed your cooking."
@@ -4793,7 +4837,7 @@ function BlogView({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }
 
         <aside className="space-y-4" aria-label="Blog sidebar">
           <div className="rr-card p-4">
-            <h2 className="font-display text-lg font-semibold">Search the blog</h2>
+            <h2 className="font-display text-lg font-semibold">{t("Search the blog")}</h2>
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -4803,7 +4847,7 @@ function BlogView({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }
             />
           </div>
           <div className="rr-card p-4">
-            <h2 className="font-display text-lg font-semibold">Categories</h2>
+            <h2 className="font-display text-lg font-semibold">{t("Categories")}</h2>
             <div className="mt-2 flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -4826,7 +4870,7 @@ function BlogView({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }
           </div>
           {posts.length > 0 && (
             <div className="rr-card p-4">
-              <h2 className="font-display text-lg font-semibold">Recent posts</h2>
+              <h2 className="font-display text-lg font-semibold">{t("Recent posts")}</h2>
               <ul className="mt-2 space-y-2.5">
                 {posts.slice(0, 5).map((p) => (
                   <li key={p.id}>
@@ -4847,7 +4891,7 @@ function BlogView({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }
           )}
           {(home.data?.chefs.length ?? 0) > 0 && (
             <div className="rr-card p-4">
-              <h2 className="font-display text-lg font-semibold">Featured chefs</h2>
+              <h2 className="font-display text-lg font-semibold">{t("Featured chefs")}</h2>
               <ul className="mt-2 space-y-2.5">
                 {home.data?.chefs.slice(0, 5).map((c) => (
                   <li key={c.id}>
@@ -4924,6 +4968,7 @@ function BlogPostView({ slug, go, signedIn }: { slug: string; go: (v: View) => v
       go({ kind: "blog" });
     },
   });
+  const [translated, setTranslated] = useState<TranslatedPayload | null>(null);
   const report = useMutation({
     mutationFn: () =>
       api.reportBlogPost({ post_id: post?.id as number, reason: reportReason, note: reportNote.trim() }),
@@ -4936,7 +4981,7 @@ function BlogPostView({ slug, go, signedIn }: { slug: string; go: (v: View) => v
   if (!post) {
     return (
       <div className="rr-card mx-auto max-w-md p-6 text-center">
-        <h1 className="font-display text-xl font-bold">Post not found</h1>
+        <h1 className="font-display text-xl font-bold">{t("Post not found")}</h1>
         <p className="mt-2 text-sm text-[var(--dim)]">
           That blog post doesn't exist, is still a draft, or the link is wrong.
         </p>
@@ -4974,18 +5019,19 @@ function BlogPostView({ slug, go, signedIn }: { slug: string; go: (v: View) => v
             Draft — only you can see this
           </span>
         )}
-        <h1 className="font-display mt-3 text-3xl leading-tight font-bold sm:text-4xl">{post.title}</h1>
-        {post.excerpt && <p className="mt-3 text-lg leading-relaxed text-[var(--dim)]">{post.excerpt}</p>}
+        <h1 className="font-display mt-3 text-3xl leading-tight font-bold sm:text-4xl">{translated?.title || post.title}</h1>
+        {(translated?.excerpt || post.excerpt) && (
+          <p className="mt-3 text-lg leading-relaxed text-[var(--dim)]">{translated?.excerpt || post.excerpt}</p>
+        )}
         <div className="mt-4 border-y border-[var(--border)] py-3">
           <BlogAuthorLine post={post} go={go} />
         </div>
         <div className="mt-5">
-          <BlogBody body={post.body} />
+          <BlogBody body={translated?.body || post.body} />
         </div>
         <div className="mt-6 flex flex-wrap items-center gap-2">
-          <button type="button" className={btnGhost} onClick={sharePost}>
-            Share
-          </button>
+          <button type="button" className={btnGhost} onClick={sharePost}>{t("Share")}</button>
+          <ContentTranslate entityType="blog" entityId={post.id} onTranslated={setTranslated} />
           {post.mine && (
             <>
               <button type="button" className={btnGhost} onClick={() => go({ kind: "blogForm", slug: post.slug })}>
@@ -5007,9 +5053,7 @@ function BlogPostView({ slug, go, signedIn }: { slug: string; go: (v: View) => v
                   </button>
                 </>
               ) : (
-                <button type="button" className={btnGhost} onClick={() => setConfirmDelete(true)}>
-                  Delete
-                </button>
+                <button type="button" className={btnGhost} onClick={() => setConfirmDelete(true)}>{t("Delete")}</button>
               )}
             </>
           )}
@@ -5067,9 +5111,7 @@ function BlogPostView({ slug, go, signedIn }: { slug: string; go: (v: View) => v
               <button type="submit" className={btnPrimary} disabled={report.isPending}>
                 Send report
               </button>
-              <button type="button" className={btnGhost} onClick={() => setShowReport(false)}>
-                Cancel
-              </button>
+              <button type="button" className={btnGhost} onClick={() => setShowReport(false)}>{t("Cancel")}</button>
             </div>
           </form>
         )}
@@ -5080,7 +5122,7 @@ function BlogPostView({ slug, go, signedIn }: { slug: string; go: (v: View) => v
           {post.author_avatar_url ? <img src={post.author_avatar_url} alt="" /> : post.author_name.slice(0, 1)}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold tracking-wide text-[var(--dim)] uppercase">Written by</p>
+          <p className="text-xs font-semibold tracking-wide text-[var(--dim)] uppercase">{t("Written by")}</p>
           <button
             type="button"
             className="font-display text-xl font-bold hover:text-[var(--accent)]"
@@ -5128,9 +5170,7 @@ function BlogPostView({ slug, go, signedIn }: { slug: string; go: (v: View) => v
                     className="ml-auto text-sm text-[var(--dim)] hover:text-[var(--accent)]"
                     disabled={deleteComment.isPending}
                     onClick={() => deleteComment.mutate(c.id)}
-                  >
-                    Delete
-                  </button>
+                  >{t("Delete")}</button>
                 )}
               </div>
               <p className="mt-2 leading-relaxed whitespace-pre-wrap">{c.body}</p>
@@ -5146,7 +5186,7 @@ function BlogPostView({ slug, go, signedIn }: { slug: string; go: (v: View) => v
             }}
           >
             <label className="block">
-              <span className="rr-label">Join the conversation</span>
+              <span className="rr-label">{t("Join the conversation")}</span>
               <textarea
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
@@ -5164,9 +5204,7 @@ function BlogPostView({ slug, go, signedIn }: { slug: string; go: (v: View) => v
           </form>
         ) : (
           <p className="mt-4 text-sm text-[var(--dim)]">
-            <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "auth", mode: "up" })}>
-              Join free
-            </button>{" "}
+            <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "auth", mode: "up" })}>{t("Join free")}</button>{" "}
             to comment and follow this cook.
           </p>
         )}
@@ -5239,7 +5277,7 @@ function BlogFormView({ slug, go, signedIn }: { slug: string | null; go: (v: Vie
   if (slug !== null && !existing.data?.post) {
     return (
       <div className="rr-card mx-auto max-w-md p-6 text-center">
-        <h1 className="font-display text-xl font-bold">Post not found</h1>
+        <h1 className="font-display text-xl font-bold">{t("Post not found")}</h1>
         <p className="mt-2 text-sm text-[var(--dim)]">That draft doesn't exist, or it isn't yours to edit.</p>
         <button type="button" className={`${btnPrimary} mt-4`} onClick={() => go({ kind: "blog" })}>
           Back to the blog
@@ -5286,7 +5324,7 @@ function BlogFormView({ slug, go, signedIn }: { slug: string | null; go: (v: Vie
         </label>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block">
-            <span className="rr-label">Category</span>
+            <span className="rr-label">{t("Category")}</span>
             <select value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls} aria-label="Category">
               {BLOG_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
@@ -5367,9 +5405,7 @@ function BlogFormView({ slug, go, signedIn }: { slug: string | null; go: (v: Vie
           <button type="button" className={btnGhost} disabled={save.isPending} onClick={() => submit("draft")}>
             Save as draft
           </button>
-          <button type="button" className={btnGhost} onClick={() => go({ kind: "blog" })}>
-            Cancel
-          </button>
+          <button type="button" className={btnGhost} onClick={() => go({ kind: "blog" })}>{t("Cancel")}</button>
         </div>
       </form>
     </div>
@@ -5488,27 +5524,25 @@ function SiteHeader({
           aria-label="Recipe Rally home"
         >
           <img src="/logo.webp" alt="" className="h-11 w-11 rounded-2xl object-cover" />
-          <span className="font-display text-xl leading-none font-bold whitespace-nowrap">
-            Recipe <span className="text-[var(--accent)]">Rally</span>
-            <span className="mt-0.5 block font-sans text-[10px] font-semibold tracking-[0.16em] text-[var(--accent2)] uppercase">
-              Cook · Share · Rally
-            </span>
+          <span className="font-display text-xl leading-none font-bold whitespace-nowrap">Recipe <span className="text-[var(--accent)]">Rally</span>
+            <span className="mt-0.5 block font-sans text-[10px] font-semibold tracking-[0.16em] text-[var(--accent2)] uppercase">{t("Cook · Share · Rally")}</span>
           </span>
         </button>
         <nav className="ml-3 hidden items-center lg:flex" aria-label="Main">
           {NAV_ITEMS.map((item) => (
             <button
-              key={item.label}
+              key={t(item.label)}
               type="button"
               aria-current={isActive(item) ? "page" : undefined}
               onClick={() => go({ kind: item.kind } as View)}
               className={`rr-nav-link ${isActive(item) ? "rr-nav-link-active" : ""}`}
             >
-              {item.label}
+              {t(item.label)}
             </button>
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-2">
+          <LanguagePicker signedIn={signedIn} compact />
           {ready &&
             (signedIn ? (
               <div className="relative">
@@ -5546,13 +5580,13 @@ function SiteHeader({
                       ]
                     ).map((entry) => (
                       <button
-                        key={entry.label}
+                        key={t(entry.label)}
                         type="button"
                         role="menuitem"
                         className="block w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[var(--bg)]"
                         onClick={() => { setMenuOpen(false); go(entry.view); }}
                       >
-                        {entry.label}
+                        {t(entry.label)}
                       </button>
                     ))}
                     <button
@@ -5564,9 +5598,7 @@ function SiteHeader({
                         await supabase.auth.signOut();
                         go({ kind: "home" });
                       }}
-                    >
-                      Sign out
-                    </button>
+                    >{t("Sign out")}</button>
                   </div>
                 )}
               </div>
@@ -5576,16 +5608,12 @@ function SiteHeader({
                   type="button"
                   className="rr-btn rr-btn-ghost"
                   onClick={() => go({ kind: "auth", mode: "in" })}
-                >
-                  Sign in
-                </button>
+                >{t("Sign in")}</button>
                 <button
                   type="button"
                   className="rr-btn rr-btn-primary"
                   onClick={() => go({ kind: "auth", mode: "up" })}
-                >
-                  Join free
-                </button>
+                >{t("Join free")}</button>
               </>
             ))}
         </div>
@@ -5598,22 +5626,20 @@ function SiteHeader({
       >
         {NAV_ITEMS.map((item) => (
           <button
-            key={item.label}
+            key={t(item.label)}
             type="button"
             aria-current={isActive(item) ? "page" : undefined}
             onClick={() => go({ kind: item.kind } as View)}
             className={`rr-nav-link ${isActive(item) ? "rr-nav-link-active" : ""}`}
           >
-            {item.label}
+            {t(item.label)}
           </button>
         ))}
         <button
           type="button"
           onClick={() => go({ kind: "profile" })}
           className={`rr-nav-link ${view.kind === "profile" ? "rr-nav-link-active" : ""}`}
-        >
-          Profile
-        </button>
+        >{t("Profile")}</button>
       </nav>
     </header>
   );
@@ -5637,8 +5663,7 @@ function SiteFooter({ go }: { go: (v: View) => void }) {
         <div>
           <div className="flex items-center gap-2">
             <img src="/logo.webp" alt="" className="h-11 w-11 rounded-2xl object-cover" />
-            <span className="font-display text-xl font-bold text-white">
-              Recipe <span className="text-[#e88a6d]">Rally</span>
+            <span className="font-display text-xl font-bold text-white">Recipe <span className="text-[#e88a6d]">Rally</span>
             </span>
           </div>
           <p className="mt-3 max-w-xs text-sm leading-relaxed text-[#cdbb9e]">
@@ -5663,19 +5688,19 @@ function SiteFooter({ go }: { go: (v: View) => void }) {
           </div>
         </div>
         <nav aria-label="Footer">
-          <h3>Quick links</h3>
+          <h3>{t("Quick links")}</h3>
           <ul className="space-y-2">
             {links.map((l) => (
-              <li key={l.label}>
+              <li key={t(l.label)}>
                 <button type="button" className="rr-footer-link" onClick={() => go(l.view)}>
-                  {l.label}
+                  {t(l.label)}
                 </button>
               </li>
             ))}
           </ul>
         </nav>
         <div>
-          <h3>Follow the Rally</h3>
+          <h3>{t("Follow the Rally")}</h3>
           <ul className="space-y-2">
             {SOCIAL_LINKS.map((s) => (
               <li key={s.label}>
@@ -5683,7 +5708,7 @@ function SiteFooter({ go }: { go: (v: View) => void }) {
               </li>
             ))}
             <li>
-              <a href="/privacy-policy.html">Privacy policy</a>
+              <a href="/privacy-policy.html">{t("Privacy policy")}</a>
             </li>
           </ul>
         </div>
@@ -5716,14 +5741,14 @@ function MobileTabBar({ view, go }: { view: View; go: (v: View) => void }) {
           (item.kind === "home" && view.kind === "recipe");
         return (
           <button
-            key={item.label}
+            key={t(item.label)}
             type="button"
             aria-current={active ? "page" : undefined}
             className={active ? "rr-bottom-active" : ""}
             onClick={() => go({ kind: item.kind } as View)}
           >
             <NavIcon kind={item.kind} />
-            {item.label}
+            {t(item.label)}
           </button>
         );
       })}
@@ -5988,6 +6013,7 @@ function Testers({ signedIn, go }: { signedIn: boolean; go: (v: View) => void })
 }
 
 export function App() {
+  useI18n(); // re-render whole tree when language changes (Phase F)
   // Open the view the address bar points at (deep link), not always Discover.
   const [view, setView] = useState<View>(
     () => pathToView(window.location.pathname, window.location.search) ?? { kind: "home" },

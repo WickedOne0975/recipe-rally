@@ -306,6 +306,16 @@ export type BlogPost = {
   updated_at: string;
 };
 
+/** Machine-translated recipe/blog content (Phase F, api/translate.js). */
+export type TranslatedPayload = {
+  title?: string;
+  description?: string;
+  ingredient_names?: string[];
+  instructions?: string;
+  excerpt?: string;
+  body?: string;
+};
+
 export type BlogComment = {
   id: number;
   post_id: number;
@@ -1140,6 +1150,66 @@ export const api = {
       fail(res.error.message);
     }
     return { ok: true, account: true };
+  },
+
+  // Profile language (migration 0012). Returns null when signed out or
+  // the column is not set up yet — the device choice still applies.
+  async getLanguage(): Promise<string | null> {
+    const myId = await currentUserId();
+    if (!myId) return null;
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("language")
+      .eq("id", myId)
+      .maybeSingle();
+    if (error || !data) return null;
+    const lang = (data as SupabaseRow)["language"];
+    return typeof lang === "string" ? lang : null;
+  },
+
+  async setLanguage(args: { language: string }): Promise<{ ok: true }> {
+    const { language } = z.object({ language: z.string().min(2).max(5) }).parse(args);
+    const myId = await currentUserId();
+    if (!myId) return { ok: true };
+    // Best-effort: before migration 0012 runs this errors and is ignored.
+    await supabase.from("profiles").update({ language }).eq("id", myId);
+    return { ok: true };
+  },
+
+  // Content translation (Phase F): server endpoint translates a
+  // published recipe/blog post and caches it (migration 0012).
+  // status "setup" = Google key not configured yet; UI shows a friendly
+  // message instead of an error.
+  async translateContent(args: {
+    entity_type: "recipe" | "blog";
+    entity_id: number;
+    lang: string;
+  }): Promise<
+    | { status: "ok"; payload: TranslatedPayload; cached: boolean }
+    | { status: "setup" | "error"; message: string }
+  > {
+    try {
+      const res = await fetch("/api/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(args),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        payload?: TranslatedPayload;
+        cached?: boolean;
+        error?: string;
+        message?: string;
+      } | null;
+      if (res.ok && data?.payload) {
+        return { status: "ok", payload: data.payload, cached: Boolean(data.cached) };
+      }
+      if (data?.error === "not_configured") {
+        return { status: "setup", message: data.message ?? "Translation is being set up — check back soon." };
+      }
+      return { status: "error", message: data?.message ?? "Translation hiccuped — try again in a bit." };
+    } catch {
+      return { status: "error", message: "Translation hiccuped — try again in a bit." };
+    }
   },
 
   async addReview(args: {

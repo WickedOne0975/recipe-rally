@@ -509,3 +509,10 @@ html.ad-banner-visible main {
   display: flex; align-items: center; justify-content: center;
   background: var(--accent); color: #fff; font-weight: 700; font-size: 0.9rem;
 }
+
+/* Phase F translate: Arabic (RTL) layout. Flex/grid rows flip on their
+   own with dir=rtl; these fix the bits that assume left-to-right. */
+[dir="rtl"] .rr-nav-link { text-align: right; }
+[dir="rtl"] .rr-card { text-align: right; }
+[dir="rtl"] input, [dir="rtl"] textarea, [dir="rtl"] select { text-align: right; }
+[dir="rtl"] .rr-step-num { margin-left: 0; }
