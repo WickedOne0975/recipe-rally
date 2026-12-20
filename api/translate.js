@@ -109,6 +109,35 @@ async function googleTranslate(apiKey, texts, lang) {
   });
 }
 
+
+// MyMemory free translation (no key, no card). ~500 chars per query,
+// daily quota higher with a contact email. Quality below Google but
+// real translation today; cache means each item is done once.
+async function myMemoryTranslate(texts, lang) {
+  const target = lang === "zh" ? "zh-CN" : lang;
+  const out = [];
+  for (const text of texts) {
+    const parts = chunk(text || "", 450);
+    const done = [];
+    for (const part of parts) {
+      if (!part.trim()) { done.push(part); continue; }
+      const url = "https://api.mymemory.translated.net/get?q=" +
+        encodeURIComponent(part) + "&langpair=en|" + target +
+        "&de=hello@reciperally.com";
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw new Error(`MyMemory ${res.status}`);
+      const data = await res.json();
+      const t = data?.responseData?.translatedText;
+      if (!t || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(t)) {
+        throw new Error("MyMemory quota/limit");
+      }
+      done.push(decodeEntities(t));
+    }
+    out.push(done.join("\n"));
+  }
+  return out;
+}
+
 export async function GET() {
   return Response.json({ error: "method_not_allowed" }, { status: 405 });
 }
@@ -145,10 +174,12 @@ export async function POST(req) {
     // it just is not cached.
 
     const apiKey = process.env.GOOGLE_TRANSLATE_API_KEY;
-    if (!apiKey) {
-      return Response.json({ error: "not_configured", message: "Translation is being set up — check back soon." }, { status: 503 });
-      return;
-    }
+    // No Google key yet (billing needs $50 available — James, Dec 19):
+    // fall back to MyMemory's free API. If the key is added later,
+    // Google takes over automatically.
+    const translate = apiKey
+      ? (texts, lang) => googleTranslate(apiKey, texts, lang)
+      : (texts, lang) => myMemoryTranslate(texts, lang);
 
     // 2) Fetch the source from Supabase (published only).
     const table = entity_type === "recipe" ? "recipes" : "blog_posts";
@@ -165,7 +196,7 @@ export async function POST(req) {
     if (entity_type === "recipe") {
       const ingredientNames = (row.ingredients ?? []).map((i) => i?.name ?? "");
       fields = [row.title ?? "", row.description ?? "", ingredientNames.join("\n"), row.instructions ?? ""];
-      const [title, description, ingredientsText, instructions] = await googleTranslate(apiKey, fields, lang);
+      const [title, description, ingredientsText, instructions] = await translate(fields, lang);
       payload = {
         title,
         description,
@@ -174,7 +205,7 @@ export async function POST(req) {
       };
     } else {
       fields = [row.title ?? "", row.excerpt ?? "", row.body ?? ""];
-      const [title, excerpt, body] = await googleTranslate(apiKey, fields, lang);
+      const [title, excerpt, body] = await translate(fields, lang);
       payload = { title, excerpt, body };
     }
 
