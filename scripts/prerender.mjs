@@ -240,7 +240,8 @@ function recipeJsonLd(recipe, image, description) {
     "@type": "Recipe",
     name: recipe.title,
     description,
-    image: image ? [image] : undefined,
+    image: [image ?? DEFAULT_OG_IMAGE],
+    keywords: [recipe.category, recipe.area].filter(Boolean).join(", ") || undefined,
     recipeCategory: recipe.category || undefined,
     recipeCuisine: recipe.area || undefined,
     recipeYield: recipe.servings ? `${recipe.servings} servings` : undefined,
@@ -253,7 +254,12 @@ function recipeJsonLd(recipe, image, description) {
     recipeInstructions: String(recipe.instructions ?? "")
       .split(/\n+/)
       .filter(Boolean)
-      .map((text) => ({ "@type": "HowToStep", text })),
+      .map((text, i) => ({
+        "@type": "HowToStep",
+        name: `Step ${i + 1}`,
+        text,
+        url: `${SITE_URL}/recipe/${recipe.id}#step-${i + 1}`,
+      })),
   };
 }
 
