@@ -282,6 +282,14 @@ const TABS = [
       "Your shopping list, built automatically from the recipes on your meal plan, with cost estimates and store sections.",
   },
   {
+    path: "blog",
+    title: "Blog | Recipe Rally",
+    description:
+      "Kitchen stories, family recipes and cooking tips from Recipe Rally cooks. Anyone can read — members can write.",
+    blurb:
+      "Kitchen stories, family recipes and cooking tips from Recipe Rally cooks. Anyone can read — members can write their own.",
+  },
+  {
     path: "community",
     title: "Community | Recipe Rally",
     description:
@@ -310,7 +318,7 @@ const TABS = [
   },
 ];
 
-function tabBody(tab, recipes, posts = []) {
+function tabBody(tab, recipes, posts = [], blogPosts = []) {
   let extra = "";
   if (tab.path === "discover" && recipes.length > 0) {
     const latest = [...recipes].sort((a, b) => b.id - a.id).slice(0, 50);
@@ -322,10 +330,77 @@ function tabBody(tab, recipes, posts = []) {
   if (tab.path === "community") {
     return communityBody(posts, recipes);
   }
+  if (tab.path === "blog") {
+    return blogIndexBody(blogPosts);
+  }
   return (
     `<main><p><a href="${SITE_URL}/">Recipe Rally</a></p>` +
     `<h1>${esc(tab.title.replace(" | Recipe Rally", ""))}</h1><p>${esc(tab.blurb)}</p>${extra}</main>`
   );
+}
+
+
+// Blog index: real published posts with links, or an honest empty state
+// (no fake posts are ever seeded). Post pages are written per slug below.
+function blogIndexBody(blogPosts) {
+  const list =
+    blogPosts.length > 0
+      ? `<h2>Latest posts</h2>` +
+        blogPosts
+          .map(
+            (p) =>
+              `<article><h3><a href="${SITE_URL}/blog/${escAttr(p.slug)}">${esc(p.title)}</a></h3>` +
+              (p.excerpt ? `<p>${esc(oneLine(p.excerpt, 300))}</p>` : "") +
+              `<p>${esc(p.category || "Kitchen stories")} · ${esc(String(p.created_at || "").slice(0, 10))}</p></article>`,
+          )
+          .join("")
+      : `<p>No blog posts yet — be the first to share a kitchen story.</p>`;
+  return (
+    `<main><p><a href="${SITE_URL}/">Recipe Rally</a></p>` +
+    `<h1>Blog</h1><p>Kitchen stories, family recipes and cooking tips from Recipe Rally cooks. Anyone can read — members can write their own.</p>` +
+    list +
+    `</main>`
+  );
+}
+
+function blogPostBody(post, image) {
+  const paragraphs = String(post.body ?? "")
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean)
+    .map((b) => {
+      if (b.startsWith("## ")) return `<h2>${esc(b.slice(3))}</h2>`;
+      if (b.startsWith("### ")) return `<h3>${esc(b.slice(4))}</h3>`;
+      const lines = b.split("\n").map((l) => l.trim()).filter(Boolean);
+      if (lines.length > 0 && lines.every((l) => l.startsWith("- "))) {
+        return `<ul>${lines.map((l) => `<li>${esc(l.slice(2))}</li>`).join("")}</ul>`;
+      }
+      return `<p>${esc(lines.join(" "))}</p>`;
+    })
+    .join("");
+  return (
+    `<main><p><a href="${SITE_URL}/blog">Recipe Rally Blog</a></p>` +
+    `<h1>${esc(post.title)}</h1>` +
+    `<p>${esc(post.category || "Kitchen stories")} · ${esc(String(post.created_at || "").slice(0, 10))}</p>` +
+    (image ? `<p><img src="${escAttr(image)}" alt="${escAttr(post.title)}" /></p>` : "") +
+    (post.excerpt ? `<p>${esc(post.excerpt)}</p>` : "") +
+    paragraphs +
+    `<p><a href="${SITE_URL}/blog/${escAttr(post.slug)}">Read and comment on Recipe Rally</a></p></main>`
+  );
+}
+
+function blogPostJsonLd(post, image, description) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: post.title,
+    description,
+    image: image ? [image] : undefined,
+    datePublished: post.created_at || undefined,
+    dateModified: post.updated_at || post.created_at || undefined,
+    articleSection: post.category || undefined,
+    mainEntityOfPage: `${SITE_URL}/blog/${post.slug}`,
+  };
 }
 
 // Community page: the actual recent posts (text + author + recipe link
@@ -393,13 +468,16 @@ function homeBody(recipes) {
 }
 
 // --- sitemap ---
-function buildSitemap(recipes) {
+function buildSitemap(recipes, blogPosts = []) {
   const urls = [{ loc: `${SITE_URL}/`, priority: "1.0", changefreq: "daily" }];
   for (const tab of TABS) {
     urls.push({ loc: `${SITE_URL}/${tab.path}`, priority: "0.8", changefreq: "daily" });
   }
   for (const r of recipes) {
     urls.push({ loc: `${SITE_URL}/recipe/${r.id}`, priority: "0.7", changefreq: "weekly" });
+  }
+  for (const p of blogPosts) {
+    urls.push({ loc: `${SITE_URL}/blog/${p.slug}`, priority: "0.7", changefreq: "weekly" });
   }
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
@@ -424,6 +502,22 @@ async function fetchPosts() {
     headers: { apikey: supabaseAnonKey, Authorization: `Bearer ${supabaseAnonKey}` },
   });
   if (!res.ok) throw new Error(`Supabase posts fetch failed: HTTP ${res.status}`);
+  return await res.json();
+}
+
+
+// --- Supabase: fetch published blog posts (public read) ---
+// Before migration 0010 runs the table does not exist; that is a
+// warning, never a broken build — /blog prerenders its empty state.
+async function fetchBlogPosts() {
+  const url =
+    `${supabaseUrl}/rest/v1/blog_posts` +
+    `?select=id,slug,title,excerpt,body,cover_path,category,created_at,updated_at` +
+    `&status=eq.published&order=created_at.desc&limit=500`;
+  const res = await fetch(url, {
+    headers: { apikey: supabaseAnonKey, Authorization: `Bearer ${supabaseAnonKey}` },
+  });
+  if (!res.ok) throw new Error(`Supabase blog fetch failed: HTTP ${res.status}`);
   return await res.json();
 }
 
@@ -457,6 +551,19 @@ if (supabaseUrl && supabaseAnonKey) {
   }
 }
 
+let blogPosts = [];
+if (supabaseUrl && supabaseAnonKey) {
+  try {
+    blogPosts = await fetchBlogPosts();
+    console.log(`[prerender] fetched ${blogPosts.length} blog posts from Supabase.`);
+  } catch (e) {
+    console.warn(
+      `[prerender] WARNING: blog fetch failed (${e.message}) — blog page falls back to its empty state.`,
+    );
+    blogPosts = [];
+  }
+}
+
 for (const tab of TABS) {
   writePage(
     `${tab.path}/index.html`,
@@ -466,7 +573,7 @@ for (const tab of TABS) {
       description: tab.description,
       image: DEFAULT_OG_IMAGE,
       url: `${SITE_URL}/${tab.path}`,
-      bodyHtml: tabBody(tab, recipes, posts),
+      bodyHtml: tabBody(tab, recipes, posts, blogPosts),
     }),
   );
 }
@@ -506,7 +613,25 @@ for (const recipe of recipes) {
   );
 }
 
-writeFileSync(join(distDir, "sitemap.xml"), buildSitemap(recipes), "utf-8");
+for (const post of blogPosts) {
+  const image = recipeImageUrl(post.cover_path);
+  const description = oneLine(post.excerpt || post.body || `${post.title} — a kitchen story on Recipe Rally.`);
+  writePage(
+    `blog/${post.slug}/index.html`,
+    renderPage({
+      template,
+      title: `${post.title} | Recipe Rally Blog`,
+      description,
+      image: image ?? DEFAULT_OG_IMAGE,
+      url: `${SITE_URL}/blog/${post.slug}`,
+      type: "article",
+      bodyHtml: blogPostBody(post, image),
+      jsonLd: blogPostJsonLd(post, image, description),
+    }),
+  );
+}
+
+writeFileSync(join(distDir, "sitemap.xml"), buildSitemap(recipes, blogPosts), "utf-8");
 console.log(
-  `[prerender] done: ${recipes.length} recipe pages, ${TABS.length} tab pages, homepage, ${posts.length} community posts, sitemap with ${recipes.length + TABS.length + 1} URLs.`,
+  `[prerender] done: ${recipes.length} recipe pages, ${TABS.length} tab pages, homepage, ${posts.length} community posts, ${blogPosts.length} blog posts, sitemap with ${recipes.length + blogPosts.length + TABS.length + 1} URLs.`,
 );

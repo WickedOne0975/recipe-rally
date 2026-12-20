@@ -252,6 +252,65 @@ export type FollowInfo = {
   available: boolean;
 };
 
+// ---------- blog (migration 0010, Phase D) ----------
+// Members write blog posts; published posts are public, drafts are the
+// author's alone, comments and reports follow the recipe patterns.
+// Until migration 0010 runs, reads return empty/not-available and
+// writes throw BLOG_SETUP_MESSAGE — /blog shows a friendly empty state.
+
+export const BLOG_CATEGORIES = [
+  "Kitchen stories",
+  "Tips & tricks",
+  "Family recipes",
+  "Seasonal",
+  "Behind the Rally",
+  "Community",
+] as const;
+export type BlogCategory = (typeof BLOG_CATEGORIES)[number];
+
+export const BLOG_REPORT_REASONS = [
+  "Spam or advertising",
+  "Inappropriate content",
+  "Wrong or misleading",
+  "Something else",
+] as const;
+export type BlogReportReason = (typeof BLOG_REPORT_REASONS)[number];
+
+export const BLOG_SETUP_MESSAGE =
+  "The blog isn't set up yet — the database update still needs to run. Check back soon.";
+
+export type BlogPost = {
+  id: number;
+  slug: string;
+  title: string;
+  excerpt: string;
+  body: string;
+  category: string;
+  status: "draft" | "published";
+  cover_url: string | null;
+  author_key: string;
+  author_name: string;
+  author_avatar_url: string | null;
+  author_title: string | null;
+  author_bio: string;
+  mine: boolean;
+  comment_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BlogComment = {
+  id: number;
+  post_id: number;
+  author_key: string;
+  author_name: string;
+  author_avatar_url: string | null;
+  author_title: string | null;
+  mine: boolean;
+  body: string;
+  created_at: string;
+};
+
 export const GROUP_SETUP_MESSAGE =
   "Groups aren't set up yet — the database update still needs to run. Check back soon.";
 
@@ -366,6 +425,86 @@ function isMissingTable(error: unknown): boolean {
     msg.includes("schema cache")
   );
 }
+
+// Blog slug from a title: lowercase words joined by hyphens. "new" is
+// reserved for the write-post route (/blog/new), so it gets a suffix.
+export function blogSlugFor(title: string): string {
+  const base = title
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80)
+    .replace(/-+$/g, "");
+  const slug = base || "blog-post";
+  return slug === "new" ? "new-post" : slug;
+}
+
+function blogCoverUrl(coverPath: string | null): string | null {
+  if (!coverPath) return null;
+  if (/^https?:\/\//.test(coverPath)) return coverPath;
+  return photoUrl(coverPath);
+}
+
+async function blogAuthorInfo(): Promise<{
+  names: Map<string, { name: string; avatar_url: string | null }>;
+  bios: Map<string, string>;
+  titles: Map<string, string>;
+}> {
+  const [names, titles, profileRows] = await Promise.all([
+    authorProfiles(),
+    testerTitles(),
+    supabase.from("profiles").select("id, bio"),
+  ]);
+  const bios = new Map<string, string>(
+    ((profileRows.data ?? []) as SupabaseRow[]).map((r) => [r["id"] as string, (r["bio"] as string) ?? ""]),
+  );
+  return { names, bios, titles };
+}
+
+function blogPostFromRow(
+  row: SupabaseRow,
+  myId: string | null,
+  info: Awaited<ReturnType<typeof blogAuthorInfo>>,
+  commentCounts: Map<number, number>,
+): BlogPost {
+  const authorId = row["author_id"] as string;
+  const body = (row["body"] as string) ?? "";
+  const excerpt = ((row["excerpt"] as string) ?? "").trim();
+  return {
+    id: row["id"] as number,
+    slug: row["slug"] as string,
+    title: row["title"] as string,
+    excerpt: excerpt || body.replace(/[#>*`_-]/g, "").replace(/\s+/g, " ").trim().slice(0, 180),
+    body,
+    category: (row["category"] as string) ?? "Kitchen stories",
+    status: row["status"] === "published" ? "published" : "draft",
+    cover_url: blogCoverUrl(row["cover_path"] as string | null),
+    author_key: authorId,
+    author_name: info.names.get(authorId)?.name ?? "Unknown cook",
+    author_avatar_url: info.names.get(authorId)?.avatar_url ?? null,
+    author_title: info.titles.get(authorId) ?? null,
+    author_bio: info.bios.get(authorId) ?? "",
+    mine: myId !== null && authorId === myId,
+    comment_count: commentCounts.get(row["id"] as number) ?? 0,
+    created_at: row["created_at"] as string,
+    updated_at: (row["updated_at"] as string) ?? (row["created_at"] as string),
+  };
+}
+
+async function blogCommentCounts(postIds: number[]): Promise<Map<number, number>> {
+  const counts = new Map<number, number>();
+  if (postIds.length === 0) return counts;
+  const { data, error } = await supabase.from("blog_comments").select("post_id").in("post_id", postIds);
+  if (error) return counts;
+  for (const r of (data ?? []) as SupabaseRow[]) {
+    const pid = r["post_id"] as number;
+    counts.set(pid, (counts.get(pid) ?? 0) + 1);
+  }
+  return counts;
+}
+
 
 function groupFromRow(row: SupabaseRow, myId: string | null, myRole: string | null): Group {
   return {
@@ -527,6 +666,17 @@ async function ratingsFor(recipeIds: number[]): Promise<Map<number, { sum: numbe
 const photoInput = z
   .object({ dataBase64: z.string().min(1), mimeType: z.string().min(1) })
   .optional();
+
+const blogPostInput = z.object({
+  title: z.string().trim().min(1).max(160),
+  excerpt: z.string().trim().max(300).default(""),
+  body: z.string().max(30000).default(""),
+  category: z.enum(BLOG_CATEGORIES).default("Kitchen stories"),
+  status: z.enum(["draft", "published"]).default("draft"),
+  cover: photoInput,
+  // Keep the existing cover when editing without picking a new photo.
+  keep_cover: z.boolean().default(false),
+});
 
 const ingredientInput = z.object({
   name: z.string().min(1),
@@ -2340,6 +2490,264 @@ export const api = {
     await requireUserId();
     const { error } = await supabase.from("group_list_items").delete().eq("id", id);
     if (error) fail(error.message);
+    return { ok: true };
+  },
+
+  // ---------- blog (migration 0010, Phase D) ----------
+
+  async listBlogPosts(args: { limit?: number } = {}): Promise<{ posts: BlogPost[]; available: boolean }> {
+    const { limit } = z.object({ limit: z.number().int().positive().max(200).default(100) }).parse(args);
+    const myId = await currentUserId();
+    const { data, error } = await supabase
+      .from("blog_posts")
+      .select("*")
+      .eq("status", "published")
+      .order("created_at", { ascending: false })
+      .limit(limit);
+    if (error) {
+      if (isMissingTable(error)) return { posts: [], available: false };
+      fail(error.message);
+    }
+    const rows = (data ?? []) as SupabaseRow[];
+    const [info, counts] = await Promise.all([
+      blogAuthorInfo(),
+      blogCommentCounts(rows.map((r) => r["id"] as number)),
+    ]);
+    return { posts: rows.map((r) => blogPostFromRow(r, myId, info, counts)), available: true };
+  },
+
+  async getBlogPost(args: { slug: string }): Promise<{
+    post: BlogPost;
+    comments: BlogComment[];
+    related: BlogPost[];
+    available: boolean;
+  } | null> {
+    const { slug } = z.object({ slug: z.string().min(1).max(120) }).parse(args);
+    const myId = await currentUserId();
+    const { data, error } = await supabase.from("blog_posts").select("*").eq("slug", slug).maybeSingle();
+    if (error) {
+      if (isMissingTable(error)) return null;
+      fail(error.message);
+    }
+    if (!data) return null;
+    const row = data as SupabaseRow;
+    const [info, counts, commentRows, relatedRows] = await Promise.all([
+      blogAuthorInfo(),
+      blogCommentCounts([row["id"] as number]),
+      supabase
+        .from("blog_comments")
+        .select("*")
+        .eq("post_id", row["id"] as number)
+        .order("created_at", { ascending: true }),
+      supabase
+        .from("blog_posts")
+        .select("*")
+        .eq("status", "published")
+        .eq("category", row["category"] as string)
+        .neq("id", row["id"] as number)
+        .order("created_at", { ascending: false })
+        .limit(3),
+    ]);
+    const related = ((relatedRows.data ?? []) as SupabaseRow[]).map((r) =>
+      blogPostFromRow(r, myId, info, new Map()),
+    );
+    return {
+      post: blogPostFromRow(row, myId, info, counts),
+      comments: ((commentRows.data ?? []) as SupabaseRow[]).map((c) => ({
+        id: c["id"] as number,
+        post_id: c["post_id"] as number,
+        author_key: c["author_id"] as string,
+        author_name: info.names.get(c["author_id"] as string)?.name ?? "Unknown cook",
+        author_avatar_url: info.names.get(c["author_id"] as string)?.avatar_url ?? null,
+        author_title: info.titles.get(c["author_id"] as string) ?? null,
+        mine: myId !== null && c["author_id"] === myId,
+        body: c["body"] as string,
+        created_at: c["created_at"] as string,
+      })),
+      related,
+      available: true,
+    };
+  },
+
+  // A cook's blog posts for profile tabs. Published only for other
+  // cooks; your own tab also shows drafts (RLS enforces the same).
+  async listUserBlogPosts(args: { user_id: string }): Promise<{ posts: BlogPost[]; available: boolean }> {
+    const { user_id } = z.object({ user_id: z.string().uuid() }).parse(args);
+    const myId = await currentUserId();
+    let query = supabase
+      .from("blog_posts")
+      .select("*")
+      .eq("author_id", user_id)
+      .order("created_at", { ascending: false })
+      .limit(100);
+    if (myId !== user_id) query = query.eq("status", "published");
+    const { data, error } = await query;
+    if (error) {
+      if (isMissingTable(error)) return { posts: [], available: false };
+      fail(error.message);
+    }
+    const rows = (data ?? []) as SupabaseRow[];
+    const [info, counts] = await Promise.all([
+      blogAuthorInfo(),
+      blogCommentCounts(rows.map((r) => r["id"] as number)),
+    ]);
+    return { posts: rows.map((r) => blogPostFromRow(r, myId, info, counts)), available: true };
+  },
+
+  async createBlogPost(args: {
+    title: string;
+    excerpt?: string;
+    body?: string;
+    category?: BlogCategory;
+    status?: "draft" | "published";
+    cover?: Photo;
+  }): Promise<{ id: number; slug: string }> {
+    const parsed = blogPostInput.parse(args);
+    if (parsed.status === "published" && !parsed.body.trim())
+      fail("Write a little something first — a published post needs a body.");
+    const me = await ensureProfile();
+    const coverPath = await uploadPhoto(parsed.cover, "blog");
+    const baseSlug = blogSlugFor(parsed.title);
+    // Slug is unique; on a clash, try -2, -3, ... a few times.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const slug = attempt === 0 ? baseSlug : `${baseSlug}-${attempt + 1}`;
+      const { data, error } = await supabase
+        .from("blog_posts")
+        .insert({
+          author_id: me.id,
+          title: parsed.title,
+          slug,
+          excerpt: parsed.excerpt,
+          body: parsed.body,
+          category: parsed.category,
+          status: parsed.status,
+          cover_path: coverPath,
+        })
+        .select("id, slug")
+        .single();
+      if (!error && data) {
+        const row = data as SupabaseRow;
+        return { id: row["id"] as number, slug: row["slug"] as string };
+      }
+      if (error && isMissingTable(error)) fail(BLOG_SETUP_MESSAGE);
+      if (error?.code !== "23505") fail(error?.message ?? "Could not save the blog post.");
+    }
+    return fail("That title is taken a few times over — tweak it a little and try again.");
+  },
+
+  async updateBlogPost(args: {
+    id: number;
+    title: string;
+    excerpt?: string;
+    body?: string;
+    category?: BlogCategory;
+    status?: "draft" | "published";
+    cover?: Photo;
+    keep_cover?: boolean;
+  }): Promise<{ id: number; slug: string }> {
+    const { id, ...rest } = z.object({ id: z.number().int().positive() }).passthrough().parse(args) as {
+      id: number;
+    } & Record<string, unknown>;
+    const parsed = blogPostInput.parse(rest);
+    if (parsed.status === "published" && !parsed.body.trim())
+      fail("Write a little something first — a published post needs a body.");
+    const myId = await requireUserId();
+    const { data: existing, error: readError } = await supabase
+      .from("blog_posts")
+      .select("id, slug, author_id, cover_path")
+      .eq("id", id)
+      .maybeSingle();
+    if (readError) {
+      if (isMissingTable(readError)) fail(BLOG_SETUP_MESSAGE);
+      fail(readError.message);
+    }
+    if (!existing) fail("Blog post not found.");
+    const row = existing as SupabaseRow;
+    // The owner may moderate anyone's post; everyone else only their own.
+    const { data: session } = await supabase.auth.getSession();
+    const isOwner = session.session?.user.email === "jdkillion0975@gmail.com";
+    if (row["author_id"] !== myId && !isOwner) fail("You can only edit your own blog posts.");
+    const coverPath = parsed.cover
+      ? await uploadPhoto(parsed.cover, "blog")
+      : parsed.keep_cover
+        ? (row["cover_path"] as string | null)
+        : null;
+    const { error } = await supabase
+      .from("blog_posts")
+      .update({
+        title: parsed.title,
+        excerpt: parsed.excerpt,
+        body: parsed.body,
+        category: parsed.category,
+        status: parsed.status,
+        cover_path: coverPath,
+      })
+      .eq("id", id);
+    if (error) {
+      if (isMissingTable(error)) fail(BLOG_SETUP_MESSAGE);
+      fail(error.message);
+    }
+    return { id, slug: row["slug"] as string };
+  },
+
+  async deleteBlogPost(args: { id: number }): Promise<{ ok: true }> {
+    const { id } = z.object({ id: z.number().int().positive() }).parse(args);
+    await requireUserId();
+    const { error } = await supabase.from("blog_posts").delete().eq("id", id);
+    if (error) {
+      if (isMissingTable(error)) fail(BLOG_SETUP_MESSAGE);
+      fail(error.message);
+    }
+    return { ok: true };
+  },
+
+  async addBlogComment(args: { post_id: number; body: string }): Promise<{ id: number }> {
+    const parsed = z
+      .object({ post_id: z.number().int().positive(), body: z.string().trim().min(1).max(2000) })
+      .parse(args);
+    const me = await ensureProfile();
+    const { data, error } = await supabase
+      .from("blog_comments")
+      .insert({ post_id: parsed.post_id, author_id: me.id, body: parsed.body })
+      .select("id")
+      .single();
+    if (error || !data) {
+      if (error && isMissingTable(error)) fail(BLOG_SETUP_MESSAGE);
+      fail(error?.message ?? "Could not post the comment.");
+    }
+    return { id: (data as SupabaseRow)["id"] as number };
+  },
+
+  async deleteBlogComment(args: { id: number }): Promise<{ ok: true }> {
+    const { id } = z.object({ id: z.number().int().positive() }).parse(args);
+    await requireUserId();
+    const { error } = await supabase.from("blog_comments").delete().eq("id", id);
+    if (error) {
+      if (isMissingTable(error)) fail(BLOG_SETUP_MESSAGE);
+      fail(error.message);
+    }
+    return { ok: true };
+  },
+
+  async reportBlogPost(args: { post_id: number; reason: string; note?: string }): Promise<{ ok: true }> {
+    const parsed = z
+      .object({
+        post_id: z.number().int().positive(),
+        reason: z.enum(BLOG_REPORT_REASONS),
+        note: z.string().trim().max(500).default(""),
+      })
+      .parse(args);
+    const me = await ensureProfile();
+    const { error } = await supabase.from("blog_reports").insert({
+      post_id: parsed.post_id,
+      reporter_id: me.id,
+      reason: parsed.reason,
+      note: parsed.note,
+    });
+    if (error) {
+      if (isMissingTable(error)) fail(BLOG_SETUP_MESSAGE);
+      fail(error.message);
+    }
     return { ok: true };
   },
 

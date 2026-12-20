@@ -125,6 +125,21 @@ export const PAGE_META: Record<string, PageMeta> = {
       "See what fellow cooks are sharing — recipes, photos and kitchen wins from the Recipe Rally community.",
     url: `${SITE_URL}/community`,
   },
+  blog: {
+    title: "Blog | Recipe Rally",
+    description:
+      "Kitchen stories, family recipes and cooking tips from Recipe Rally cooks. Anyone can read — members can write.",
+    url: `${SITE_URL}/blog`,
+  },
+  blogPost: {
+    title: "Blog post | Recipe Rally",
+    description: "A kitchen story from a Recipe Rally cook.",
+  },
+  blogForm: {
+    title: "Write a blog post | Recipe Rally",
+    description: "Share a kitchen story with the Recipe Rally community.",
+    url: `${SITE_URL}/blog/new`,
+  },
   groups: {
     title: "Groups | Recipe Rally",
     description:

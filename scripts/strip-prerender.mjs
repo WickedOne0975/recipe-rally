@@ -21,6 +21,7 @@ for (const dir of [
   "profile",
   "testers",
   "groups",
+  "blog",
   "signin",
   "print",
 ]) {

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
+  BLOG_CATEGORIES,
+  BLOG_REPORT_REASONS,
   REPORT_REASONS,
   TESTER_TITLES,
   type Group,
@@ -14,6 +16,8 @@ import {
   type RecipeCard,
   type ShoppingData,
   type Tester,
+  type BlogCategory,
+  type BlogPost,
 } from "./api";
 import { downscalePhoto } from "./lib/photos";
 import { hideBannerAd, initAds, removeBannerAd, showBannerAd } from "./lib/ads";
@@ -520,6 +524,9 @@ type View =
   | { kind: "testers" }
   | { kind: "profile" }
   | { kind: "cook"; userId: string }
+  | { kind: "blog" }
+  | { kind: "blogPost"; slug: string }
+  | { kind: "blogForm"; slug: string | null }
   | { kind: "form"; id: number | null }
   | { kind: "print"; mode: "week" | "month"; from: string; to: string }
   | { kind: "auth"; mode?: "in" | "up" };
@@ -556,6 +563,12 @@ function viewToPath(v: View): string {
       return "/profile";
     case "cook":
       return `/cook/${v.userId}`;
+    case "blog":
+      return "/blog";
+    case "blogPost":
+      return `/blog/${v.slug}`;
+    case "blogForm":
+      return v.slug === null ? "/blog/new" : `/blog/${v.slug}/edit`;
     case "form":
       return v.id === null ? "/recipe/new" : `/recipe/${v.id}/edit`;
     case "print":
@@ -581,6 +594,12 @@ function pathToView(pathname: string, search: string): View | null {
   if (path === "/profile") return { kind: "profile" };
   const cook = path.match(/^\/cook\/([0-9a-f-]{36})$/i);
   if (cook) return { kind: "cook", userId: cook[1] };
+  if (path === "/blog") return { kind: "blog" };
+  if (path === "/blog/new") return { kind: "blogForm", slug: null };
+  const blogEdit = path.match(/^\/blog\/([a-z0-9]+(?:-[a-z0-9]+)*)\/edit$/);
+  if (blogEdit) return { kind: "blogForm", slug: blogEdit[1] };
+  const blogPost = path.match(/^\/blog\/([a-z0-9]+(?:-[a-z0-9]+)*)$/);
+  if (blogPost) return { kind: "blogPost", slug: blogPost[1] };
   if (path === "/signin" || path === "/login") return { kind: "auth", mode: "in" };
   if (path === "/join" || path === "/register") return { kind: "auth", mode: "up" };
   if (path === "/recipe/new") return { kind: "form", id: null };
@@ -1041,6 +1060,7 @@ function RecipeCardView({ recipe, onOpen }: { recipe: RecipeCard; onOpen: () => 
 function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
   const [query, setQuery] = useState("");
   const home = useQuery({ queryKey: ["home"], queryFn: () => api.homeData(), staleTime: 5 * 60 * 1000 });
+  const blog = useQuery({ queryKey: ["blog-posts"], queryFn: () => api.listBlogPosts({ limit: 3 }), staleTime: 5 * 60 * 1000 });
   const counts = home.data?.counts;
   return (
     <div>
@@ -1140,6 +1160,23 @@ function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
           <div className="mt-6 text-center">
             <button type="button" className={btnPrimary} onClick={() => go({ kind: "discover" })}>
               See all recipes
+            </button>
+          </div>
+        </section>
+      )}
+
+      {(blog.data?.posts.length ?? 0) > 0 && (
+        <section className="mt-10">
+          <p className="rr-eyebrow">Stories from the kitchen</p>
+          <h2 className="rr-section-title mb-4">From the blog</h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {blog.data?.posts.map((p) => (
+              <BlogCard key={p.id} post={p} go={go} />
+            ))}
+          </div>
+          <div className="mt-6 text-center">
+            <button type="button" className={btnGhost} onClick={() => go({ kind: "blog" })}>
+              Read the blog
             </button>
           </div>
         </section>
@@ -2803,7 +2840,7 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
     queryFn: () => api.getMyTesterStatus(),
     enabled: signedIn,
   });
-  const [profileTab, setProfileTab] = useState<"recipes" | "favorites" | "activity" | "groups">("recipes");
+  const [profileTab, setProfileTab] = useState<"recipes" | "favorites" | "blog" | "activity" | "groups">("recipes");
   const myPosts = useQuery({
     queryKey: ["my-posts", profile.data?.key],
     queryFn: () => api.listUserPosts({ user_id: profile.data?.key as string }),
@@ -3151,6 +3188,7 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
           [
             ["recipes", `Recipes (${mine.length})`],
             ["favorites", "Favorites"],
+            ["blog", "Blog posts"],
             ["activity", `Activity (${p.post_count})`],
             ["groups", "Groups"],
           ] as const
@@ -3184,6 +3222,7 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
           </div>
         ))}
       {profileTab === "favorites" && <FavoritesTab go={go} />}
+      {profileTab === "blog" && <BlogTab userId={p.key} mine go={go} signedIn={signedIn} />}
       {profileTab === "activity" && (
         <div className="mt-4 space-y-3">
           {myPosts.isPending && <p className="text-[var(--dim)]">Loading your posts…</p>}
@@ -3308,7 +3347,7 @@ function FavoritesTab({ go }: { go: (v: View) => void }) {
 // Public cook profile (Phase C): cover, avatar, bio, follow counts,
 // Follow button, and Recipes / Activity / Groups tabs.
 function CookProfileView({ userId, go, signedIn }: { userId: string; go: (v: View) => void; signedIn: boolean }) {
-  const [tab, setTab] = useState<"recipes" | "activity" | "groups">("recipes");
+  const [tab, setTab] = useState<"recipes" | "blog" | "activity" | "groups">("recipes");
   const data = useQuery({ queryKey: ["cook-profile", userId], queryFn: () => api.getPublicProfile({ user_id: userId }) });
   const allRecipes = useQuery({ queryKey: ["recipes", "", "All"], queryFn: () => api.listRecipes({ query: "", category: "All" }) });
   const posts = useQuery({ queryKey: ["cook-posts", userId], queryFn: () => api.listUserPosts({ user_id: userId }) });
@@ -3391,6 +3430,7 @@ function CookProfileView({ userId, go, signedIn }: { userId: string; go: (v: Vie
         {(
           [
             ["recipes", `Recipes (${theirs.length})`],
+            ["blog", "Blog posts"],
             ["activity", `Activity (${p.post_count})`],
             ["groups", "Groups"],
           ] as const
@@ -3417,6 +3457,7 @@ function CookProfileView({ userId, go, signedIn }: { userId: string; go: (v: Vie
             ))}
           </div>
         ))}
+      {tab === "blog" && <BlogTab userId={userId} mine={p.mine} go={go} signedIn={signedIn} />}
       {tab === "activity" && (
         <div className="mt-4 space-y-3">
           {posts.isPending && <p className="text-[var(--dim)]">Loading posts…</p>}
@@ -4350,6 +4391,845 @@ function GroupView({ id, go, signedIn }: { id: number; go: (v: View) => void; si
 }
 
 
+// ---------- blog (Phase D) ----------
+// SocialChef-style blog in Rally branding: post grid + sidebar, single
+// post with author card/comments/related, and a member editor. Body
+// text uses a tiny safe formatter (headings, bold/italic, lists, links,
+// quotes) rendered as React elements — never raw HTML.
+
+function blogDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
+}
+
+// Inline formatting: **bold**, *italic*, [label](https://link).
+function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const re = /(\*\*[^*]+\*\*|\*[^*\n]+\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let i = 0;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    const token = m[0];
+    const key = `${keyPrefix}-${i++}`;
+    if (token.startsWith("**")) {
+      parts.push(<strong key={key}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith("*")) {
+      parts.push(<em key={key}>{token.slice(1, -1)}</em>);
+    } else {
+      const link = token.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+      if (link) {
+        parts.push(
+          <a key={key} href={link[2]} target="_blank" rel="noreferrer" className="font-medium text-[var(--accent)] underline">
+            {link[1]}
+          </a>,
+        );
+      } else {
+        parts.push(token);
+      }
+    }
+    last = m.index + token.length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+function BlogBody({ body }: { body: string }) {
+  const blocks = body.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+  return (
+    <div className="space-y-4 leading-relaxed">
+      {blocks.map((block, bi) => {
+        const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+        if (lines.length > 0 && lines.every((l) => l.startsWith("- "))) {
+          return (
+            <ul key={bi} className="list-disc space-y-1 pl-6">
+              {lines.map((l, li) => (
+                <li key={li}>{renderInline(l.slice(2), `b${bi}-${li}`)}</li>
+              ))}
+            </ul>
+          );
+        }
+        if (block.startsWith("## ")) {
+          return (
+            <h2 key={bi} className="font-display pt-2 text-2xl font-bold">
+              {renderInline(block.slice(3), `b${bi}`)}
+            </h2>
+          );
+        }
+        if (block.startsWith("### ")) {
+          return (
+            <h3 key={bi} className="font-display pt-1 text-xl font-semibold">
+              {renderInline(block.slice(4), `b${bi}`)}
+            </h3>
+          );
+        }
+        if (lines.length > 0 && lines.every((l) => l.startsWith("> "))) {
+          return (
+            <blockquote key={bi} className="border-l-4 border-[var(--accent2)] bg-[var(--space-surface-alt)] px-4 py-3 italic">
+              {renderInline(lines.map((l) => l.slice(2)).join(" "), `b${bi}`)}
+            </blockquote>
+          );
+        }
+        return <p key={bi}>{renderInline(lines.join(" "), `b${bi}`)}</p>;
+      })}
+    </div>
+  );
+}
+
+function BlogAuthorLine({ post, go }: { post: BlogPost; go: (v: View) => void }) {
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-sm text-[var(--dim)]">
+      <span className="rr-avatar h-7 w-7 text-[11px]">
+        {post.author_avatar_url ? <img src={post.author_avatar_url} alt="" /> : post.author_name.slice(0, 1)}
+      </span>
+      <button
+        type="button"
+        className="font-medium text-[var(--text)] hover:text-[var(--accent)]"
+        onClick={(e) => {
+          e.stopPropagation();
+          go({ kind: "cook", userId: post.author_key });
+        }}
+      >
+        {post.author_name}
+      </button>
+      <TesterTitleChip title={post.author_title} />
+      <span>· {blogDate(post.created_at)}</span>
+      {post.status === "draft" && (
+        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">Draft</span>
+      )}
+    </span>
+  );
+}
+
+function BlogCard({ post, go }: { post: BlogPost; go: (v: View) => void }) {
+  return (
+    <article className="rr-card overflow-hidden">
+      <button
+        type="button"
+        className="block w-full cursor-pointer text-left"
+        onClick={() => go({ kind: "blogPost", slug: post.slug })}
+        aria-label={`Read blog post ${post.title}`}
+      >
+        {post.cover_url ? (
+          <img src={post.cover_url} alt={post.title} className="h-44 w-full object-cover" loading="lazy" />
+        ) : (
+          <div className="rr-recipe-placeholder" aria-hidden>
+            <img src="/logo.webp" alt="" />
+            <span>{post.category}</span>
+          </div>
+        )}
+        <div className="p-4">
+          <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">
+            {post.category}
+          </span>
+          <h3 className="font-display mt-2 text-xl leading-snug font-semibold">{post.title}</h3>
+          {post.excerpt && <p className="mt-1 line-clamp-3 text-sm leading-relaxed text-[var(--dim)]">{post.excerpt}</p>}
+        </div>
+      </button>
+      <div className="flex items-center justify-between px-4 pb-4">
+        <BlogAuthorLine post={post} go={go} />
+        <span className="text-xs whitespace-nowrap text-[var(--dim)]">
+          💬 {post.comment_count}
+        </span>
+      </div>
+    </article>
+  );
+}
+
+function BlogView({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<string>("All");
+  const blog = useQuery({ queryKey: ["blog-posts"], queryFn: () => api.listBlogPosts({ limit: 100 }) });
+  const home = useQuery({ queryKey: ["home"], queryFn: () => api.homeData(), staleTime: 5 * 60 * 1000 });
+  const posts = blog.data?.posts ?? [];
+  const q = query.trim().toLowerCase();
+  const visible = posts.filter(
+    (p) =>
+      (category === "All" || p.category === category) &&
+      (!q ||
+        p.title.toLowerCase().includes(q) ||
+        p.excerpt.toLowerCase().includes(q) ||
+        p.body.toLowerCase().includes(q) ||
+        p.author_name.toLowerCase().includes(q)),
+  );
+  const categoryCounts = BLOG_CATEGORIES.map((c) => ({
+    name: c,
+    count: posts.filter((p) => p.category === c).length,
+  })).filter((c) => c.count > 0);
+  return (
+    <div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="rr-eyebrow">Stories from the kitchen</p>
+          <h1 className="rr-section-title">The Recipe Rally Blog</h1>
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
+            Kitchen stories, family recipes and tips from our cooks. Anyone can read — members can write.
+          </p>
+        </div>
+        {signedIn ? (
+          <button type="button" className={btnPrimary} onClick={() => go({ kind: "blogForm", slug: null })}>
+            ✍️ Write a post
+          </button>
+        ) : (
+          <button type="button" className={btnPrimary} onClick={() => go({ kind: "auth", mode: "up" })}>
+            Join to write
+          </button>
+        )}
+      </div>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_280px]">
+        <section aria-label="Blog posts">
+          {blog.isPending && <p className="text-[var(--dim)]">Loading the blog…</p>}
+          {blog.error && <p className="text-[var(--accent)]">Couldn't load the blog. Pull to retry.</p>}
+          {blog.data && posts.length === 0 && (
+            <div className="rr-card p-8 text-center">
+              <img src="/logo.webp" alt="" className="mx-auto h-16 w-16 rounded-2xl object-cover" />
+              <h2 className="font-display mt-3 text-xl font-bold">No blog posts yet — be the first</h2>
+              <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[var(--dim)]">
+                {blog.data.available
+                  ? "Tell us about the recipe your family asks for, the kitchen disaster you survived, or the trick that changed your cooking."
+                  : "The blog is almost ready — check back soon, or be ready with your first kitchen story."}
+              </p>
+              {signedIn && blog.data.available && (
+                <button type="button" className={`${btnPrimary} mt-4`} onClick={() => go({ kind: "blogForm", slug: null })}>
+                  Write the first post
+                </button>
+              )}
+            </div>
+          )}
+          {posts.length > 0 && visible.length === 0 && (
+            <p className="text-sm text-[var(--dim)]">No posts match that search yet — try another word or category.</p>
+          )}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {visible.map((p) => (
+              <BlogCard key={p.id} post={p} go={go} />
+            ))}
+          </div>
+        </section>
+
+        <aside className="space-y-4" aria-label="Blog sidebar">
+          <div className="rr-card p-4">
+            <h2 className="font-display text-lg font-semibold">Search the blog</h2>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search posts or cooks…"
+              aria-label="Search blog posts"
+              className={`${inputCls} mt-2`}
+            />
+          </div>
+          <div className="rr-card p-4">
+            <h2 className="font-display text-lg font-semibold">Categories</h2>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                className={`rr-chip ${category === "All" ? "rr-chip-active" : ""}`}
+                onClick={() => setCategory("All")}
+              >
+                All ({posts.length})
+              </button>
+              {categoryCounts.map((c) => (
+                <button
+                  key={c.name}
+                  type="button"
+                  className={`rr-chip ${category === c.name ? "rr-chip-active" : ""}`}
+                  onClick={() => setCategory(c.name)}
+                >
+                  {c.name} ({c.count})
+                </button>
+              ))}
+            </div>
+          </div>
+          {posts.length > 0 && (
+            <div className="rr-card p-4">
+              <h2 className="font-display text-lg font-semibold">Recent posts</h2>
+              <ul className="mt-2 space-y-2.5">
+                {posts.slice(0, 5).map((p) => (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      className="text-left text-sm leading-snug font-medium hover:text-[var(--accent)]"
+                      onClick={() => go({ kind: "blogPost", slug: p.slug })}
+                    >
+                      {p.title}
+                    </button>
+                    <span className="block text-xs text-[var(--dim)]">
+                      {p.author_name} · {blogDate(p.created_at)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {(home.data?.chefs.length ?? 0) > 0 && (
+            <div className="rr-card p-4">
+              <h2 className="font-display text-lg font-semibold">Featured chefs</h2>
+              <ul className="mt-2 space-y-2.5">
+                {home.data?.chefs.slice(0, 5).map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      className="flex items-center gap-2 text-left"
+                      onClick={() => go({ kind: "cook", userId: c.id })}
+                    >
+                      <span className="rr-avatar h-9 w-9 text-sm">
+                        {c.avatar_url ? <img src={c.avatar_url} alt="" /> : c.name.slice(0, 1)}
+                      </span>
+                      <span>
+                        <span className="block text-sm font-medium">{c.name}</span>
+                        <span className="block text-xs text-[var(--dim)]">
+                          {c.recipe_count} recipe{c.recipe_count === 1 ? "" : "s"}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function BlogPostView({ slug, go, signedIn }: { slug: string; go: (v: View) => void; signedIn: boolean }) {
+  const queryClient = useQueryClient();
+  const data = useQuery({ queryKey: ["blog-post", slug], queryFn: () => api.getBlogPost({ slug }) });
+  const [comment, setComment] = useState("");
+  const [commentError, setCommentError] = useState("");
+  const [shareNote, setShareNote] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const [reportReason, setReportReason] = useState<string>("Spam or advertising");
+  const [reportNote, setReportNote] = useState("");
+  const [reportSent, setReportSent] = useState(false);
+  const post = data.data?.post;
+  useEffect(() => {
+    if (post) {
+      setPageMeta({
+        title: `${post.title} | Recipe Rally Blog`,
+        description: post.excerpt || `${post.title} — a kitchen story on Recipe Rally.`,
+        image: post.cover_url ?? undefined,
+        url: `${SITE_URL}/blog/${post.slug}`,
+        type: "article",
+      });
+    }
+  }, [post]);
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["blog-post", slug] });
+    queryClient.invalidateQueries({ queryKey: ["blog-posts"] });
+  };
+  const addComment = useMutation({
+    mutationFn: () => api.addBlogComment({ post_id: post?.id as number, body: comment.trim() }),
+    onSuccess: () => {
+      setComment("");
+      setCommentError("");
+      invalidate();
+    },
+    onError: (e) => setCommentError(e.message),
+  });
+  const deleteComment = useMutation({
+    mutationFn: (id: number) => api.deleteBlogComment({ id }),
+    onSuccess: invalidate,
+  });
+  const deletePost = useMutation({
+    mutationFn: () => api.deleteBlogPost({ id: post?.id as number }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["blog-posts"] });
+      go({ kind: "blog" });
+    },
+  });
+  const report = useMutation({
+    mutationFn: () =>
+      api.reportBlogPost({ post_id: post?.id as number, reason: reportReason, note: reportNote.trim() }),
+    onSuccess: () => {
+      setShowReport(false);
+      setReportSent(true);
+    },
+  });
+  if (data.isPending) return <p className="text-[var(--dim)]">Loading post…</p>;
+  if (!post) {
+    return (
+      <div className="rr-card mx-auto max-w-md p-6 text-center">
+        <h1 className="font-display text-xl font-bold">Post not found</h1>
+        <p className="mt-2 text-sm text-[var(--dim)]">
+          That blog post doesn't exist, is still a draft, or the link is wrong.
+        </p>
+        <button type="button" className={`${btnPrimary} mt-4`} onClick={() => go({ kind: "blog" })}>
+          Back to the blog
+        </button>
+      </div>
+    );
+  }
+  const sharePost = async () => {
+    const url = `${SITE_URL}/blog/${post.slug}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: post.title, url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setShareNote("Link copied — paste it anywhere to share.");
+    } catch {
+      setShareNote(url);
+    }
+  };
+  return (
+    <article className="mx-auto max-w-3xl">
+      <button type="button" className="text-sm font-medium text-[var(--accent)]" onClick={() => go({ kind: "blog" })}>
+        ← Back to the blog
+      </button>
+      {post.cover_url && (
+        <img src={post.cover_url} alt={post.title} className="mt-3 h-64 w-full rounded-[var(--radius)] object-cover sm:h-80" />
+      )}
+      <div className="rr-card mt-4 p-5 sm:p-7">
+        <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">{post.category}</span>
+        {post.status === "draft" && (
+          <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">
+            Draft — only you can see this
+          </span>
+        )}
+        <h1 className="font-display mt-3 text-3xl leading-tight font-bold sm:text-4xl">{post.title}</h1>
+        {post.excerpt && <p className="mt-3 text-lg leading-relaxed text-[var(--dim)]">{post.excerpt}</p>}
+        <div className="mt-4 border-y border-[var(--border)] py-3">
+          <BlogAuthorLine post={post} go={go} />
+        </div>
+        <div className="mt-5">
+          <BlogBody body={post.body} />
+        </div>
+        <div className="mt-6 flex flex-wrap items-center gap-2">
+          <button type="button" className={btnGhost} onClick={sharePost}>
+            Share
+          </button>
+          {post.mine && (
+            <>
+              <button type="button" className={btnGhost} onClick={() => go({ kind: "blogForm", slug: post.slug })}>
+                Edit post
+              </button>
+              {confirmDelete ? (
+                <>
+                  <span className="text-sm text-[var(--dim)]">Delete this post for good?</span>
+                  <button
+                    type="button"
+                    className={btnPrimary}
+                    disabled={deletePost.isPending}
+                    onClick={() => deletePost.mutate()}
+                  >
+                    Yes, delete
+                  </button>
+                  <button type="button" className={btnGhost} onClick={() => setConfirmDelete(false)}>
+                    Keep it
+                  </button>
+                </>
+              ) : (
+                <button type="button" className={btnGhost} onClick={() => setConfirmDelete(true)}>
+                  Delete
+                </button>
+              )}
+            </>
+          )}
+          {!post.mine &&
+            (reportSent ? (
+              <span className="text-sm text-[var(--accent2)]">Thanks — James will take a look. ✓</span>
+            ) : (
+              <button
+                type="button"
+                className="text-sm text-[var(--dim)] hover:text-[var(--accent)]"
+                onClick={() => (signedIn ? setShowReport(!showReport) : go({ kind: "auth" }))}
+              >
+                Report this post
+              </button>
+            ))}
+          {shareNote && <span className="text-sm text-[var(--dim)]">{shareNote}</span>}
+        </div>
+        {showReport && (
+          <form
+            className="mt-4 space-y-3 rounded-lg border border-[var(--border)] p-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              report.mutate();
+            }}
+          >
+            <h2 className="font-display text-lg font-semibold">Report this post</h2>
+            <label className="block">
+              <span className="rr-label">Reason</span>
+              <select
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                className={inputCls}
+                aria-label="Report reason"
+              >
+                {BLOG_REPORT_REASONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="rr-label">Anything else? (optional)</span>
+              <textarea
+                value={reportNote}
+                onChange={(e) => setReportNote(e.target.value)}
+                rows={2}
+                maxLength={500}
+                className={inputCls}
+                aria-label="Report note"
+              />
+            </label>
+            {report.isError && <p className="text-sm text-[var(--accent)]">{report.error.message}</p>}
+            <div className="flex gap-2">
+              <button type="submit" className={btnPrimary} disabled={report.isPending}>
+                Send report
+              </button>
+              <button type="button" className={btnGhost} onClick={() => setShowReport(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      <section className="rr-card mt-4 flex flex-wrap items-center gap-4 p-5" aria-label="About the author">
+        <span className="rr-avatar h-16 w-16 text-xl">
+          {post.author_avatar_url ? <img src={post.author_avatar_url} alt="" /> : post.author_name.slice(0, 1)}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold tracking-wide text-[var(--dim)] uppercase">Written by</p>
+          <button
+            type="button"
+            className="font-display text-xl font-bold hover:text-[var(--accent)]"
+            onClick={() => go({ kind: "cook", userId: post.author_key })}
+          >
+            {post.author_name}
+            <TesterTitleChip title={post.author_title} />
+          </button>
+          {post.author_bio && <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{post.author_bio}</p>}
+        </div>
+        {!post.mine &&
+          (signedIn ? (
+            <FollowButton userId={post.author_key} showCount />
+          ) : (
+            <button type="button" className={btnPrimary} onClick={() => go({ kind: "auth", mode: "up" })}>
+              Join to follow
+            </button>
+          ))}
+      </section>
+
+      <section className="mt-8" aria-label="Comments">
+        <h2 className="rr-section-title">Comments ({data.data?.comments.length ?? 0})</h2>
+        <div className="mt-4 space-y-3">
+          {(data.data?.comments ?? []).length === 0 && (
+            <p className="text-sm text-[var(--dim)]">No comments yet — be the first to cheer this cook on.</p>
+          )}
+          {(data.data?.comments ?? []).map((c) => (
+            <article key={c.id} className="rr-card p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rr-avatar h-8 w-8 text-xs">
+                  {c.author_avatar_url ? <img src={c.author_avatar_url} alt="" /> : c.author_name.slice(0, 1)}
+                </span>
+                <button
+                  type="button"
+                  className="font-medium hover:text-[var(--accent)]"
+                  onClick={() => go({ kind: "cook", userId: c.author_key })}
+                >
+                  {c.author_name}
+                </button>
+                <TesterTitleChip title={c.author_title} />
+                <span className="text-xs text-[var(--dim)]">{blogDate(c.created_at)}</span>
+                {c.mine && (
+                  <button
+                    type="button"
+                    className="ml-auto text-sm text-[var(--dim)] hover:text-[var(--accent)]"
+                    disabled={deleteComment.isPending}
+                    onClick={() => deleteComment.mutate(c.id)}
+                  >
+                    Delete
+                  </button>
+                )}
+              </div>
+              <p className="mt-2 leading-relaxed whitespace-pre-wrap">{c.body}</p>
+            </article>
+          ))}
+        </div>
+        {signedIn ? (
+          <form
+            className="rr-card mt-4 p-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (comment.trim()) addComment.mutate();
+            }}
+          >
+            <label className="block">
+              <span className="rr-label">Join the conversation</span>
+              <textarea
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                rows={3}
+                maxLength={2000}
+                placeholder="What did this story stir up for you?"
+                className={inputCls}
+                aria-label="Your comment"
+              />
+            </label>
+            {commentError && <p className="mt-2 text-sm text-[var(--accent)]">{commentError}</p>}
+            <button type="submit" className={`${btnPrimary} mt-3`} disabled={addComment.isPending || !comment.trim()}>
+              Post comment
+            </button>
+          </form>
+        ) : (
+          <p className="mt-4 text-sm text-[var(--dim)]">
+            <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "auth", mode: "up" })}>
+              Join free
+            </button>{" "}
+            to comment and follow this cook.
+          </p>
+        )}
+      </section>
+
+      {(data.data?.related.length ?? 0) > 0 && (
+        <section className="mt-10" aria-label="Related posts">
+          <h2 className="rr-section-title">More {post.category.toLowerCase()}</h2>
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            {data.data?.related.map((p) => (
+              <BlogCard key={p.id} post={p} go={go} />
+            ))}
+          </div>
+        </section>
+      )}
+    </article>
+  );
+}
+
+function BlogFormView({ slug, go, signedIn }: { slug: string | null; go: (v: View) => void; signedIn: boolean }) {
+  const queryClient = useQueryClient();
+  const existing = useQuery({
+    queryKey: ["blog-post", slug],
+    queryFn: () => api.getBlogPost({ slug: slug as string }),
+    enabled: slug !== null,
+  });
+  const [title, setTitle] = useState("");
+  const [excerpt, setExcerpt] = useState("");
+  const [body, setBody] = useState("");
+  const [category, setCategory] = useState<string>("Kitchen stories");
+  const [cover, setCover] = useState<Photo | null>(null);
+  const [removeCover, setRemoveCover] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+  const [showPreview, setShowPreview] = useState(false);
+  useEffect(() => {
+    const p = existing.data?.post;
+    if (p && !loaded) {
+      setTitle(p.title);
+      setExcerpt(p.excerpt);
+      setBody(p.body);
+      setCategory(p.category);
+      setLoaded(true);
+    }
+  }, [existing.data, loaded]);
+  const save = useMutation({
+    mutationFn: (status: "draft" | "published") => {
+      const args = {
+        title: title.trim(),
+        excerpt: excerpt.trim(),
+        body: body.trim(),
+        category: category as BlogCategory,
+        status,
+        ...(cover ? { cover } : {}),
+      };
+      return slug === null
+        ? api.createBlogPost(args)
+        : api.updateBlogPost({ id: existing.data?.post.id as number, ...args, keep_cover: !removeCover });
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["blog-posts"] });
+      queryClient.invalidateQueries({ queryKey: ["blog-post", result.slug] });
+      queryClient.invalidateQueries({ queryKey: ["user-blog-posts"] });
+      go({ kind: "blogPost", slug: result.slug });
+    },
+    onError: (e) => setError(e.message),
+  });
+  if (!signedIn) return <AuthView onDone={() => go({ kind: "blogForm", slug })} />;
+  if (slug !== null && existing.isPending) return <p className="text-[var(--dim)]">Loading your post…</p>;
+  if (slug !== null && !existing.data?.post) {
+    return (
+      <div className="rr-card mx-auto max-w-md p-6 text-center">
+        <h1 className="font-display text-xl font-bold">Post not found</h1>
+        <p className="mt-2 text-sm text-[var(--dim)]">That draft doesn't exist, or it isn't yours to edit.</p>
+        <button type="button" className={`${btnPrimary} mt-4`} onClick={() => go({ kind: "blog" })}>
+          Back to the blog
+        </button>
+      </div>
+    );
+  }
+  const submit = (status: "draft" | "published") => {
+    setError("");
+    if (!title.trim()) {
+      setError("Give your post a title first.");
+      return;
+    }
+    if (status === "published" && !body.trim()) {
+      setError("Write a little something first — a published post needs a body. Or save it as a draft.");
+      return;
+    }
+    save.mutate(status);
+  };
+  const insertMarker = (before: string, after = "") => {
+    setBody((b) => `${b}${b && !b.endsWith("\n") ? "\n\n" : ""}${before}${after}`);
+  };
+  return (
+    <div className="mx-auto max-w-3xl">
+      <p className="rr-eyebrow">Recipe Rally Blog</p>
+      <h1 className="rr-section-title">{slug === null ? "Write a blog post" : "Edit your post"}</h1>
+      <form
+        className="rr-card mt-5 space-y-4 p-5 sm:p-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit("published");
+        }}
+      >
+        <label className="block">
+          <span className="rr-label">Title</span>
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={160}
+            placeholder="e.g. The taco soup that raised us"
+            className={inputCls}
+            aria-label="Post title"
+          />
+        </label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block">
+            <span className="rr-label">Category</span>
+            <select value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls} aria-label="Category">
+              {BLOG_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div>
+            <PhotoPicker label="Cover photo (optional)" photo={cover} onChange={setCover} />
+            {slug !== null && existing.data?.post.cover_url && !cover && (
+              <label className="mt-2 flex items-center gap-2 text-sm text-[var(--dim)]">
+                <input type="checkbox" checked={removeCover} onChange={(e) => setRemoveCover(e.target.checked)} />
+                Remove the current cover photo
+              </label>
+            )}
+          </div>
+        </div>
+        <label className="block">
+          <span className="rr-label">Short summary (shows on the blog page)</span>
+          <textarea
+            value={excerpt}
+            onChange={(e) => setExcerpt(e.target.value)}
+            rows={2}
+            maxLength={300}
+            placeholder="One or two sentences that make a cook want to read on…"
+            className={inputCls}
+            aria-label="Short summary"
+          />
+        </label>
+        <div>
+          <span className="rr-label">Your story</span>
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {(
+              [
+                ["Heading", "## "],
+                ["Bold", "**your words**"],
+                ["Italic", "*your words*"],
+                ["List item", "- "],
+                ["Quote", "> "],
+              ] as const
+            ).map(([label, marker]) => (
+              <button key={label} type="button" className="rr-chip" onClick={() => insertMarker(marker)}>
+                {label}
+              </button>
+            ))}
+            <button type="button" className="rr-chip" onClick={() => setShowPreview(!showPreview)}>
+              {showPreview ? "Hide preview" : "Preview"}
+            </button>
+          </div>
+          <textarea
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            rows={14}
+            maxLength={30000}
+            placeholder={"Tell it like you'd tell it at the table.\n\nLeave a blank line between paragraphs. Start a line with ## for a heading, - for a list, > for a quote."}
+            className={inputCls}
+            aria-label="Post body"
+          />
+          <p className="mt-1 text-xs text-[var(--dim)]">
+            {body.length.toLocaleString()} / 30,000 characters. Drafts stay private until you publish.
+          </p>
+        </div>
+        {showPreview && (
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4">
+            <p className="text-xs font-semibold tracking-wide text-[var(--dim)] uppercase">Preview</p>
+            <h2 className="font-display mt-2 text-2xl font-bold">{title || "Your title"}</h2>
+            <div className="mt-3">
+              <BlogBody body={body || "Your story will appear here…"} />
+            </div>
+          </div>
+        )}
+        {error && <p className="text-sm text-[var(--accent)]">{error}</p>}
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" className={btnPrimary} disabled={save.isPending}>
+            {save.isPending ? "Saving…" : "Publish post"}
+          </button>
+          <button type="button" className={btnGhost} disabled={save.isPending} onClick={() => submit("draft")}>
+            Save as draft
+          </button>
+          <button type="button" className={btnGhost} onClick={() => go({ kind: "blog" })}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+// Blog tab for profile pages: your own tab includes drafts + a write
+// button; another cook's tab shows their published posts.
+function BlogTab({ userId, mine, go, signedIn }: { userId: string; mine: boolean; go: (v: View) => void; signedIn: boolean }) {
+  const posts = useQuery({
+    queryKey: ["user-blog-posts", userId],
+    queryFn: () => api.listUserBlogPosts({ user_id: userId }),
+  });
+  if (posts.isPending) return <p className="mt-4 text-[var(--dim)]">Loading blog posts…</p>;
+  const list = posts.data?.posts ?? [];
+  return (
+    <div className="mt-4">
+      {mine && signedIn && posts.data?.available && (
+        <button type="button" className={`${btnPrimary} mb-4`} onClick={() => go({ kind: "blogForm", slug: null })}>
+          ✍️ Write a blog post
+        </button>
+      )}
+      {list.length === 0 ? (
+        <p className="text-sm text-[var(--dim)]">
+          {mine
+            ? "No blog posts yet. Tell a kitchen story — the blog is yours too."
+            : "No blog posts yet."}{" "}
+          <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "blog" })}>
+            Visit the blog
+          </button>
+          .
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {list.map((p) => (
+            <BlogCard key={p.id} post={p} go={go} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
 // ---------- app shell: header, footer, mobile tab bar (Phase A) ----------
 // Social-recipe style layout in Recipe Rally branding: white header with
 // logo left and menu, sign-in/join or avatar menu right; dark footer with
@@ -4360,6 +5240,7 @@ type NavItem = { kind: View["kind"]; label: string };
 const NAV_ITEMS: NavItem[] = [
   { kind: "home", label: "Home" },
   { kind: "discover", label: "Recipes" },
+  { kind: "blog", label: "Blog" },
   { kind: "feed", label: "Community" },
   { kind: "groups", label: "Groups" },
   { kind: "planner", label: "Planner" },
@@ -4411,7 +5292,8 @@ function SiteHeader({
   const isActive = (item: NavItem) =>
     view.kind === item.kind ||
     (item.kind === "groups" && view.kind === "group") ||
-    (item.kind === "discover" && view.kind === "recipe");
+    (item.kind === "discover" && view.kind === "recipe") ||
+    (item.kind === "blog" && (view.kind === "blogPost" || view.kind === "blogForm"));
   return (
     <header className="rr-header no-print sticky top-0 z-20 pt-safe">
       <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2 sm:px-4">
@@ -4473,6 +5355,7 @@ function SiteHeader({
                       [
                         { label: "My profile", view: { kind: "profile" } as View },
                         { label: "Add a recipe", view: { kind: "form", id: null } as View },
+                        { label: "Write a blog post", view: { kind: "blogForm", slug: null } as View },
                         { label: "Meal planner", view: { kind: "planner" } as View },
                         { label: "Shopping list", view: { kind: "shopping" } as View },
                         { label: "Testers", view: { kind: "testers" } as View },
@@ -4557,6 +5440,7 @@ function SiteFooter({ go }: { go: (v: View) => void }) {
   const links: { label: string; view: View }[] = [
     { label: "Home", view: { kind: "home" } },
     { label: "Recipes", view: { kind: "discover" } },
+    { label: "Blog", view: { kind: "blog" } },
     { label: "Community", view: { kind: "feed" } },
     { label: "Groups", view: { kind: "groups" } },
     { label: "Meal planner", view: { kind: "planner" } },
@@ -4960,7 +5844,7 @@ export function App() {
   // RecipeDetail and GroupView), so they are skipped here — a parent effect
   // would otherwise overwrite the child's specific tags.
   useEffect(() => {
-    if (view.kind === "recipe" || view.kind === "group" || view.kind === "cook") return;
+    if (view.kind === "recipe" || view.kind === "group" || view.kind === "cook" || view.kind === "blogPost") return;
     const base = PAGE_META[view.kind];
     if (!base) return;
     setPageMeta({ ...base, url: `${SITE_URL}${viewToPath(view).split("?")[0]}` });
@@ -5053,6 +5937,9 @@ export function App() {
         {view.kind === "group" && <GroupView key={view.id} id={view.id} go={go} signedIn={session.signedIn} />}
         {view.kind === "testers" && <Testers signedIn={session.signedIn} go={go} />}
         {view.kind === "cook" && <CookProfileView key={view.userId} userId={view.userId} go={go} signedIn={session.signedIn} />}
+        {view.kind === "blog" && <BlogView go={go} signedIn={session.signedIn} />}
+        {view.kind === "blogPost" && <BlogPostView key={view.slug} slug={view.slug} go={go} signedIn={session.signedIn} />}
+        {view.kind === "blogForm" && <BlogFormView key={view.slug ?? "new"} slug={view.slug} go={go} signedIn={session.signedIn} />}
         {view.kind === "profile" && <ProfileView go={go} pro={pro} setPro={setPro} proPreview={proPreview} setProPreview={setProPreview} signedIn={session.signedIn} />}
         {view.kind === "form" && <RecipeForm id={view.id} go={go} signedIn={session.signedIn} />}
         {view.kind === "print" && <PrintView mode={view.mode} from={view.from} to={view.to} go={go} />}
