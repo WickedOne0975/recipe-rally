@@ -187,8 +187,7 @@ export type Tester = {
 };
 
 // ---------- groups & follows (migrations 0003 + 0006) ----------
-// The live database does NOT have these tables yet (migrations 0003 +
-// 0006 still need to run in Supabase). Every read below fails
+// Migrations 0003 + 0006 ran Dec 19, 2026. Reads below still fail
 // gracefully — empty lists, "not set up yet" — so the rest of the app
 // (Discover, recipes, planner, shopping list, sign-in) keeps working
 // until the tables exist. Writes throw a friendly message instead.
@@ -332,17 +331,38 @@ async function testerTitles(): Promise<Map<string, string>> {
   );
 }
 
+// Tester tracking (email + checklist) lives in the owner-only
+// tester_tracking table (migration 0008) because tester_profiles is
+// publicly readable for titles — emails must never sit on it. Until
+// 0008 runs, fall back to the old columns so James's checklist keeps
+// working; after it runs, the fallback path is never reached.
+async function upsertTesterTracking(userId: string, patch: Record<string, unknown>): Promise<void> {
+  const { error } = await supabase
+    .from("tester_tracking")
+    .upsert({ user_id: userId, ...patch }, { onConflict: "user_id" });
+  if (!error) return;
+  if (isMissingTable(error)) {
+    const { error: oldError } = await supabase.from("tester_profiles").update(patch).eq("user_id", userId);
+    if (oldError) fail(oldError.message);
+    return;
+  }
+  fail(error.message);
+}
+
 // True when a Supabase error means the table/column does not exist
 // yet — i.e. migrations 0003/0006 have not run. Reads treat this as
 // "empty", writes as "not set up yet", never as a crash.
 function isMissingTable(error: unknown): boolean {
-  const msg = error instanceof Error ? error.message : String(error ?? "");
+  const e = error as { message?: string; code?: string } | null;
+  const msg = error instanceof Error ? error.message : `${e?.message ?? ""} ${e?.code ?? ""}`;
   return (
     msg.includes("does not exist") ||
     msg.includes("PGRST205") ||
     msg.includes("42P01") ||
     msg.includes("Could not find the table") ||
     msg.includes("Could not find the 'group_id' column") ||
+    msg.includes("Could not find the") ||
+    msg.includes("PGRST204") ||
     msg.includes("schema cache")
   );
 }
@@ -351,16 +371,16 @@ function groupFromRow(row: SupabaseRow, myId: string | null, myRole: string | nu
   return {
     id: row["id"] as number,
     name: row["name"] as string,
-    bio: row["bio"] as string,
+    bio: (row["bio"] as string) ?? (row["description"] as string) ?? "",
     avatar_url: photoUrl(row["avatar_path"] as string | null),
     cover_url: photoUrl(row["cover_path"] as string | null),
-    created_by: row["created_by"] as string,
-    privacy: row["privacy"] as "private" | "public",
-    invite_mode: row["invite_mode"] as "all" | "admins",
-    edit_mode: row["edit_mode"] as "all" | "admins",
+    created_by: (row["created_by"] as string) ?? (row["owner_id"] as string),
+    privacy: (row["privacy"] as "private" | "public") ?? "private",
+    invite_mode: (row["invite_mode"] as "all" | "admins") ?? "admins",
+    edit_mode: (row["edit_mode"] as "all" | "admins") ?? "all",
     created_at: row["created_at"] as string,
     member_count: 0,
-    my_role: myId !== null && (myRole === "admin" || row["created_by"] === myId) ? "admin" : (myRole as "member" | null),
+    my_role: myId !== null && (myRole === "admin" || row["created_by"] === myId || row["owner_id"] === myId) ? "admin" : (myRole as "member" | null),
   };
 }
 
@@ -1039,19 +1059,36 @@ export const api = {
   async listTesters(): Promise<{ testers: Tester[] }> {
     const { data, error } = await supabase
       .from("tester_profiles")
-      .select("user_id, title, granted_at, email, google_added_at, optin_email_sent_at, opted_in_at, profiles(display_name)")
+      .select("user_id, title, granted_at, profiles(display_name)")
       .order("granted_at", { ascending: false });
     if (error) fail(error.message);
-    const testers: Tester[] = ((data ?? []) as SupabaseRow[]).map((t) => ({
-      user_id: t["user_id"] as string,
-      display_name: ((t["profiles"] as SupabaseRow | null)?.["display_name"] as string) ?? "Unknown cook",
-      title: (t["title"] as string | null) ?? null,
-      granted_at: t["granted_at"] as string,
-      email: (t["email"] as string | null) ?? null,
-      google_added_at: (t["google_added_at"] as string | null) ?? null,
-      optin_email_sent_at: (t["optin_email_sent_at"] as string | null) ?? null,
-      opted_in_at: (t["opted_in_at"] as string | null) ?? null,
-    }));
+    // Tracking from the owner-only table (0008); before it runs, the old
+    // columns on tester_profiles still hold it.
+    let tracking = new Map<string, SupabaseRow>();
+    const { data: trackRows, error: trackError } = await supabase
+      .from("tester_tracking")
+      .select("user_id, email, google_added_at, optin_email_sent_at, opted_in_at");
+    if (!trackError) {
+      tracking = new Map(((trackRows ?? []) as SupabaseRow[]).map((r) => [r["user_id"] as string, r]));
+    } else {
+      const { data: oldRows } = await supabase
+        .from("tester_profiles")
+        .select("user_id, email, google_added_at, optin_email_sent_at, opted_in_at");
+      tracking = new Map(((oldRows ?? []) as SupabaseRow[]).map((r) => [r["user_id"] as string, r]));
+    }
+    const testers: Tester[] = ((data ?? []) as SupabaseRow[]).map((t) => {
+      const tr = tracking.get(t["user_id"] as string);
+      return {
+        user_id: t["user_id"] as string,
+        display_name: ((t["profiles"] as SupabaseRow | null)?.["display_name"] as string) ?? "Unknown cook",
+        title: (t["title"] as string | null) ?? null,
+        granted_at: t["granted_at"] as string,
+        email: (tr?.["email"] as string | null) ?? null,
+        google_added_at: (tr?.["google_added_at"] as string | null) ?? null,
+        optin_email_sent_at: (tr?.["optin_email_sent_at"] as string | null) ?? null,
+        opted_in_at: (tr?.["opted_in_at"] as string | null) ?? null,
+      };
+    });
     return { testers };
   },
 
@@ -1059,11 +1096,7 @@ export const api = {
   // opt-in email). Empty string clears it.
   async setTesterEmail(args: { user_id: string; email: string }): Promise<{ ok: true }> {
     const parsed = z.object({ user_id: z.string().uuid(), email: z.string().trim().max(200) }).parse(args);
-    const { error } = await supabase
-      .from("tester_profiles")
-      .update({ email: parsed.email || null })
-      .eq("user_id", parsed.user_id);
-    if (error) fail(error.message);
+    await upsertTesterTracking(parsed.user_id, { email: parsed.email || null });
     return { ok: true };
   },
 
@@ -1073,33 +1106,23 @@ export const api = {
   // Console and taps this to record it.
   async markTesterGoogleAdded(args: { user_id: string }): Promise<{ ok: true }> {
     const parsed = z.object({ user_id: z.string().uuid() }).parse(args);
-    const { error } = await supabase
-      .from("tester_profiles")
-      .update({ google_added_at: new Date().toISOString() })
-      .eq("user_id", parsed.user_id);
-    if (error) fail(error.message);
+    await upsertTesterTracking(parsed.user_id, { google_added_at: new Date().toISOString() });
     return { ok: true };
   },
 
   // Owner marks the opt-in email as sent to a tester.
   async markTesterEmailSent(args: { user_id: string }): Promise<{ ok: true }> {
     const parsed = z.object({ user_id: z.string().uuid() }).parse(args);
-    const { error } = await supabase
-      .from("tester_profiles")
-      .update({ optin_email_sent_at: new Date().toISOString() })
-      .eq("user_id", parsed.user_id);
-    if (error) fail(error.message);
+    await upsertTesterTracking(parsed.user_id, { optin_email_sent_at: new Date().toISOString() });
     return { ok: true };
   },
 
   // Owner marks a tester as opted in on Google Play (or clears it).
   async markTesterOptedIn(args: { user_id: string; opted_in: boolean }): Promise<{ ok: true }> {
     const parsed = z.object({ user_id: z.string().uuid(), opted_in: z.boolean() }).parse(args);
-    const { error } = await supabase
-      .from("tester_profiles")
-      .update({ opted_in_at: parsed.opted_in ? new Date().toISOString() : null })
-      .eq("user_id", parsed.user_id);
-    if (error) fail(error.message);
+    await upsertTesterTracking(parsed.user_id, {
+      opted_in_at: parsed.opted_in ? new Date().toISOString() : null,
+    });
     return { ok: true };
   },
 
@@ -1121,8 +1144,9 @@ export const api = {
     // tester row is left untouched and the request is still approved.
     const { error: grantError } = await supabase
       .from("tester_profiles")
-      .upsert({ user_id: parsed.user_id, email: reqEmail || null }, { onConflict: "user_id", ignoreDuplicates: true });
+      .upsert({ user_id: parsed.user_id }, { onConflict: "user_id", ignoreDuplicates: true });
     if (grantError) fail(grantError.message);
+    if (reqEmail) await upsertTesterTracking(parsed.user_id, { email: reqEmail });
     const { error } = await supabase
       .from("tester_requests")
       .update({ status: "approved" })
@@ -1579,6 +1603,86 @@ export const api = {
     return { followers: followers.count ?? 0, following: following.count ?? 0, available: true };
   },
 
+  // Public profile of any cook (SocialChef-style profile page).
+  async getPublicProfile(args: { user_id: string }): Promise<{
+    profile: Profile & { title: string | null; mine: boolean };
+  } | null> {
+    const parsed = z.object({ user_id: z.string().uuid() }).parse(args);
+    const myId = await currentUserId();
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("display_name, location, bio, joined_date, avatar_path, cover_path")
+      .eq("id", parsed.user_id)
+      .maybeSingle();
+    if (error || !data) return null;
+    const p = data as SupabaseRow;
+    const counts = await Promise.all([
+      supabase.from("recipes").select("id", { count: "exact", head: true }).eq("owner_id", parsed.user_id),
+      supabase.from("reviews").select("id", { count: "exact", head: true }).eq("author_id", parsed.user_id),
+      supabase.from("posts").select("id", { count: "exact", head: true }).eq("author_id", parsed.user_id),
+    ]);
+    const titles = await testerTitles();
+    return {
+      profile: {
+        key: parsed.user_id,
+        display_name: p["display_name"] as string,
+        location: (p["location"] as string) ?? "",
+        bio: (p["bio"] as string) ?? "",
+        joined_date: p["joined_date"] as string,
+        avatar_url: photoUrl(p["avatar_path"] as string | null),
+        cover_url: photoUrl(p["cover_path"] as string | null),
+        recipe_count: counts[0].count ?? 0,
+        review_count: counts[1].count ?? 0,
+        planned_count: 0,
+        post_count: counts[2].count ?? 0,
+        title: titles.get(parsed.user_id) ?? null,
+        mine: myId === parsed.user_id,
+      },
+    };
+  },
+
+  // A cook's activity posts for their profile tab.
+  async listUserPosts(args: { user_id: string; limit?: number }): Promise<{ posts: Post[] }> {
+    const parsed = z
+      .object({ user_id: z.string().uuid(), limit: z.number().int().positive().max(100).default(50) })
+      .parse(args);
+    const { posts } = await api.listPosts({ limit: 100 });
+    return { posts: posts.filter((p) => p.author_key === parsed.user_id).slice(0, parsed.limit) };
+  },
+
+  // Groups a cook belongs to that the viewer may see (RLS: public
+  // groups for everyone, private ones only for fellow members).
+  async listUserGroups(args: { user_id: string }): Promise<{ groups: Group[]; available: boolean }> {
+    const parsed = z.object({ user_id: z.string().uuid() }).parse(args);
+    const myId = await currentUserId();
+    const { data: memberRows, error } = await supabase
+      .from("group_members")
+      .select("group_id, role")
+      .eq("user_id", parsed.user_id);
+    if (error) return { groups: [], available: false };
+    const roles = new Map(
+      ((memberRows ?? []) as SupabaseRow[]).map((r) => [r["group_id"] as number, r["role"] as "admin" | "member"]),
+    );
+    if (roles.size === 0) return { groups: [], available: true };
+    const { data, error: groupError } = await supabase
+      .from("groups")
+      .select("*")
+      .in("id", [...roles.keys()])
+      .order("created_at", { ascending: false });
+    if (groupError) return { groups: [], available: false };
+    const rows = (data ?? []) as SupabaseRow[];
+    const counts = await memberCounts(rows.map((r) => r["id"] as number));
+    const mine = await myMemberships();
+    return {
+      groups: rows.map((r) => {
+        const g = groupFromRow(r, myId, mine.get(r["id"] as number) ?? null);
+        g.member_count = counts.get(g.id) ?? 0;
+        return g;
+      }),
+      available: true,
+    };
+  },
+
   // Ids of the cooks I follow, plus whether the follows table exists.
   async listFollowingIds(): Promise<{ ids: string[]; available: boolean }> {
     const myId = await currentUserId();
@@ -1645,7 +1749,7 @@ export const api = {
       .eq("privacy", "public")
       .order("created_at", { ascending: false })
       .limit(50);
-    if (error) return { groups: [], available: false };
+    if (error) return { groups: [], available: !isMissingTable(error) };
     const rows = (data ?? []) as SupabaseRow[];
     const memberships = await myMemberships();
     const counts = await memberCounts(rows.map((r) => r["id"] as number));
@@ -1706,7 +1810,7 @@ export const api = {
     const me = await ensureProfile();
     const avatarPath = await uploadPhoto(parsed.avatar, "groups");
     const coverPath = await uploadPhoto(parsed.cover, "group-covers");
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("groups")
       .insert({
         name: parsed.name,
@@ -1720,10 +1824,17 @@ export const api = {
       })
       .select("id")
       .single();
-    if (error || !data) {
-      if (isMissingTable(error)) fail(GROUP_SETUP_MESSAGE);
-      fail(error?.message ?? "Could not create the group.");
+    if (error && isMissingTable(error)) {
+      // Simplified live schema (pre-migration 0009): basic columns only.
+      const retry = await supabase
+        .from("groups")
+        .insert({ name: parsed.name, description: parsed.bio, owner_id: me.id })
+        .select("id")
+        .single();
+      data = retry.data;
+      error = retry.error;
     }
+    if (error || !data) fail(error?.message ?? "Could not create the group.");
     const groupId = (data as SupabaseRow)["id"] as number;
     // The creator is the group's first admin.
     const { error: memberError } = await supabase
@@ -1794,10 +1905,17 @@ export const api = {
     const coverPath = await uploadPhoto(parsed.cover, "group-covers");
     if (coverPath) patch["cover_path"] = coverPath;
     const { error } = await supabase.from("groups").update(patch).eq("id", parsed.id);
-    if (error) {
-      if (isMissingTable(error)) fail(GROUP_SETUP_MESSAGE);
-      fail(error.message);
+    if (error && isMissingTable(error)) {
+      const basic: Record<string, unknown> = {};
+      if (parsed.name !== undefined) basic["name"] = parsed.name;
+      if (parsed.bio !== undefined) basic["description"] = parsed.bio;
+      if (Object.keys(basic).length > 0) {
+        const { error: retryError } = await supabase.from("groups").update(basic).eq("id", parsed.id);
+        if (retryError) fail(retryError.message);
+      }
+      return { ok: true };
     }
+    if (error) fail(error.message);
     return { ok: true };
   },
 
@@ -2004,7 +2122,7 @@ export const api = {
       })
       .parse(args);
     const me = await ensureProfile();
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("group_shares")
       .insert({
         group_id: parsed.group_id,
@@ -2017,10 +2135,16 @@ export const api = {
       })
       .select("id")
       .single();
-    if (error || !data) {
-      if (isMissingTable(error)) fail(GROUP_SETUP_MESSAGE);
-      fail(error?.message ?? "Could not share the menu.");
+    if (error && isMissingTable(error)) {
+      const retry = await supabase
+        .from("group_shares")
+        .insert({ group_id: parsed.group_id, shared_by: me.id, note: `Shared menu (${parsed.scope})` })
+        .select("id")
+        .single();
+      data = retry.data;
+      error = retry.error;
     }
+    if (error || !data) fail(error?.message ?? "Could not share the menu.");
     const shareId = (data as SupabaseRow)["id"] as number;
     let itemCount = 0;
     if (parsed.include_shopping) {
@@ -2028,7 +2152,7 @@ export const api = {
       const to = parsed.scope_end ?? "2100-01-01";
       const items = await buildShareItems({ from, to, plan_id: parsed.plan_id });
       if (items.length > 0) {
-        const { error: itemError } = await supabase.from("group_list_items").insert(
+        let { error: itemError } = await supabase.from("group_list_items").insert(
           items.map((item) => ({
             group_id: parsed.group_id,
             share_id: shareId,
@@ -2042,6 +2166,17 @@ export const api = {
             added_by: me.id,
           })),
         );
+        if (itemError && isMissingTable(itemError)) {
+          const retry = await supabase.from("group_list_items").insert(
+            items.map((item) => ({
+              group_id: parsed.group_id,
+              title: item.name,
+              detail: [item.detail, item.recipe_title, item.meal_label].filter(Boolean).join(" · "),
+              added_by: me.id,
+            })),
+          );
+          itemError = retry.error;
+        }
         if (itemError) fail(itemError.message);
         itemCount = items.length;
       }
@@ -2051,11 +2186,20 @@ export const api = {
 
   async listGroupShares(args: { group_id: number }): Promise<{ shares: GroupShare[] }> {
     const parsed = z.object({ group_id: z.number().int().positive() }).parse(args);
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("group_shares")
       .select("id, group_id, shared_by, scope, scope_start, scope_end, include_shopping, created_at, profiles(display_name)")
       .eq("group_id", parsed.group_id)
       .order("created_at", { ascending: false });
+    if (error && isMissingTable(error)) {
+      const retry = await supabase
+        .from("group_shares")
+        .select("id, group_id, shared_by, note, created_at, profiles(display_name)")
+        .eq("group_id", parsed.group_id)
+        .order("created_at", { ascending: false });
+      data = retry.data as typeof data;
+      error = retry.error;
+    }
     if (error) return { shares: [] };
     return {
       shares: ((data ?? []) as SupabaseRow[]).map((s) => ({
@@ -2063,10 +2207,10 @@ export const api = {
         group_id: s["group_id"] as number,
         shared_by: s["shared_by"] as string,
         sharer_name: ((s["profiles"] as SupabaseRow | null)?.["display_name"] as string) ?? "A cook",
-        scope: s["scope"] as GroupShare["scope"],
-        scope_start: s["scope_start"] as string | null,
-        scope_end: s["scope_end"] as string | null,
-        include_shopping: s["include_shopping"] as boolean,
+        scope: (s["scope"] as GroupShare["scope"]) ?? "all",
+        scope_start: (s["scope_start"] as string | null) ?? null,
+        scope_end: (s["scope_end"] as string | null) ?? null,
+        include_shopping: (s["include_shopping"] as boolean) ?? true,
         created_at: s["created_at"] as string,
       })),
     };
@@ -2083,7 +2227,16 @@ export const api = {
       .order("section", { ascending: true })
       .order("created_at", { ascending: true });
     if (parsed.share_id !== null) query = query.eq("share_id", parsed.share_id);
-    const { data, error } = await query;
+    let { data, error } = await query;
+    if (error && isMissingTable(error)) {
+      const retry = await supabase
+        .from("group_list_items")
+        .select("*")
+        .eq("group_id", parsed.group_id)
+        .order("created_at", { ascending: true });
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) return { items: [] };
     const rows = (data ?? []) as SupabaseRow[];
     const checkerIds = [...new Set(rows.map((r) => r["checked_by"] as string | null).filter((x): x is string => x !== null))];
@@ -2096,17 +2249,17 @@ export const api = {
       items: rows.map((r) => ({
         id: r["id"] as number,
         group_id: r["group_id"] as number,
-        share_id: r["share_id"] as number | null,
-        name: r["name"] as string,
-        detail: r["detail"] as string,
-        section: r["section"] as string,
-        est_price: r["est_price"] as number,
-        recipe_title: r["recipe_title"] as string | null,
-        meal_label: r["meal_label"] as string | null,
-        plan_date: r["plan_date"] as string | null,
-        checked_by: r["checked_by"] as string | null,
+        share_id: (r["share_id"] as number | null) ?? null,
+        name: (r["name"] as string) ?? (r["title"] as string) ?? "Item",
+        detail: (r["detail"] as string) ?? "",
+        section: (r["section"] as string) ?? "Pantry",
+        est_price: (r["est_price"] as number) ?? 0,
+        recipe_title: (r["recipe_title"] as string | null) ?? null,
+        meal_label: (r["meal_label"] as string | null) ?? null,
+        plan_date: (r["plan_date"] as string | null) ?? null,
+        checked_by: (r["checked_by"] as string | null) ?? (r["done"] ? "done" : null),
         checked_by_name: r["checked_by"] ? (names.get(r["checked_by"] as string) ?? "Someone") : null,
-        checked_at: r["checked_at"] as string | null,
+        checked_at: (r["checked_at"] as string | null) ?? null,
         added_by: r["added_by"] as string,
         created_at: r["created_at"] as string,
       })),
@@ -2125,6 +2278,14 @@ export const api = {
         checked_at: parsed.checked ? new Date().toISOString() : null,
       })
       .eq("id", parsed.id);
+    if (error && isMissingTable(error)) {
+      const { error: retryError } = await supabase
+        .from("group_list_items")
+        .update({ done: parsed.checked })
+        .eq("id", parsed.id);
+      if (retryError) fail(retryError.message);
+      return { ok: true };
+    }
     if (error) fail(error.message);
     return { ok: true };
   },
@@ -2146,7 +2307,7 @@ export const api = {
       })
       .parse(args);
     const me = await ensureProfile();
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("group_list_items")
       .insert({
         group_id: parsed.group_id,
@@ -2161,10 +2322,16 @@ export const api = {
       })
       .select("id")
       .single();
-    if (error || !data) {
-      if (isMissingTable(error)) fail(GROUP_SETUP_MESSAGE);
-      fail(error?.message ?? "Could not add the item.");
+    if (error && isMissingTable(error)) {
+      const retry = await supabase
+        .from("group_list_items")
+        .insert({ group_id: parsed.group_id, title: parsed.name, detail: "Added by a member", added_by: me.id })
+        .select("id")
+        .single();
+      data = retry.data;
+      error = retry.error;
     }
+    if (error || !data) fail(error?.message ?? "Could not add the item.");
     return { id: (data as SupabaseRow)["id"] as number };
   },
 

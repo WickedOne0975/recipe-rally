@@ -519,6 +519,7 @@ type View =
   | { kind: "group"; id: number }
   | { kind: "testers" }
   | { kind: "profile" }
+  | { kind: "cook"; userId: string }
   | { kind: "form"; id: number | null }
   | { kind: "print"; mode: "week" | "month"; from: string; to: string }
   | { kind: "auth"; mode?: "in" | "up" };
@@ -553,6 +554,8 @@ function viewToPath(v: View): string {
       return "/testers";
     case "profile":
       return "/profile";
+    case "cook":
+      return `/cook/${v.userId}`;
     case "form":
       return v.id === null ? "/recipe/new" : `/recipe/${v.id}/edit`;
     case "print":
@@ -576,6 +579,8 @@ function pathToView(pathname: string, search: string): View | null {
   if (path === "/groups") return { kind: "groups" };
   if (path === "/testers") return { kind: "testers" };
   if (path === "/profile") return { kind: "profile" };
+  const cook = path.match(/^\/cook\/([0-9a-f-]{36})$/i);
+  if (cook) return { kind: "cook", userId: cook[1] };
   if (path === "/signin" || path === "/login") return { kind: "auth", mode: "in" };
   if (path === "/join" || path === "/register") return { kind: "auth", mode: "up" };
   if (path === "/recipe/new") return { kind: "form", id: null };
@@ -1109,7 +1114,7 @@ function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
           <h2 className="rr-section-title mb-4">Featured chefs</h2>
           <div className="flex gap-3 overflow-x-auto pb-2">
             {home.data?.chefs.map((c) => (
-              <div key={c.id} className="rr-card flex w-36 shrink-0 flex-col items-center p-4 text-center">
+              <button key={c.id} type="button" onClick={() => go({ kind: "cook", userId: c.id })} className="rr-card flex w-36 shrink-0 flex-col items-center p-4 text-center">
                 <span className="rr-avatar h-16 w-16 text-xl">
                   {c.avatar_url ? <img src={c.avatar_url} alt="" /> : c.name.slice(0, 1)}
                 </span>
@@ -1117,7 +1122,7 @@ function Home({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
                 <p className="text-xs text-[var(--dim)]">
                   {c.recipe_count} recipe{c.recipe_count === 1 ? "" : "s"}
                 </p>
-              </div>
+              </button>
             ))}
           </div>
         </section>
@@ -1587,7 +1592,13 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
             {recipe.imported ? "From the community cookbook" : "Recipe by"}
           </p>
           <p className="font-display text-lg font-semibold">
-            {recipe.imported ? "Hempy, Recipe Rally AI" : recipe.author_name}
+            {recipe.imported ? (
+              "Hempy, Recipe Rally AI"
+            ) : (
+              <button type="button" className="hover:text-[var(--accent)]" onClick={() => go({ kind: "cook", userId: recipe.owner_key })}>
+                {recipe.author_name}
+              </button>
+            )}
             {!recipe.imported && <TesterTitleChip title={recipe.author_title} />}
           </p>
           {recipe.imported && (
@@ -2679,7 +2690,9 @@ function Feed({ go, signedIn }: { go: (v: View) => void; signedIn: boolean }) {
           <article key={p.id} className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
             <div className="flex items-baseline justify-between gap-2">
               <span className="font-medium">
-                {p.author_name}
+                <button type="button" className="hover:text-[var(--accent)]" onClick={() => go({ kind: "cook", userId: p.author_key })}>
+                  {p.author_name}
+                </button>
                 <TesterTitleChip title={p.author_title} />
                 {p.group_name && (
                   <span className="ml-2 rounded-full bg-[var(--space-surface-alt)] px-2 py-0.5 text-xs font-medium text-[var(--dim)]">
@@ -2788,6 +2801,17 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
   const testerStatus = useQuery({
     queryKey: ["tester-status"],
     queryFn: () => api.getMyTesterStatus(),
+    enabled: signedIn,
+  });
+  const [profileTab, setProfileTab] = useState<"recipes" | "favorites" | "activity" | "groups">("recipes");
+  const myPosts = useQuery({
+    queryKey: ["my-posts", profile.data?.key],
+    queryFn: () => api.listUserPosts({ user_id: profile.data?.key as string }),
+    enabled: signedIn && Boolean(profile.data?.key),
+  });
+  const myGroups = useQuery({
+    queryKey: ["my-groups"],
+    queryFn: () => api.listMyGroups(),
     enabled: signedIn,
   });
   const followCounts = useQuery({
@@ -3122,19 +3146,87 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
         </div>
       </section>
 
-      <h2 className="font-display mt-6 text-xl font-semibold">My recipes</h2>
-      {mine.length === 0 ? (
-        <p className="mt-2 text-sm text-[var(--dim)]">
-          You haven't added a recipe yet.{" "}
-          <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "form", id: null })}>
-            Add your first one
+      <div className="rr-tabs mt-6" role="tablist" aria-label="Profile sections">
+        {(
+          [
+            ["recipes", `Recipes (${mine.length})`],
+            ["favorites", "Favorites"],
+            ["activity", `Activity (${p.post_count})`],
+            ["groups", "Groups"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={profileTab === key}
+            className={`rr-tab ${profileTab === key ? "rr-tab-active" : ""}`}
+            onClick={() => setProfileTab(key)}
+          >
+            {label}
           </button>
-          .
-        </p>
-      ) : (
-        <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {mine.map((r) => (
-            <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
+        ))}
+      </div>
+      {profileTab === "recipes" &&
+        (mine.length === 0 ? (
+          <p className="mt-4 text-sm text-[var(--dim)]">
+            You haven't added a recipe yet.{" "}
+            <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "form", id: null })}>
+              Add your first one
+            </button>
+            .
+          </p>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {mine.map((r) => (
+              <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
+            ))}
+          </div>
+        ))}
+      {profileTab === "favorites" && <FavoritesTab go={go} />}
+      {profileTab === "activity" && (
+        <div className="mt-4 space-y-3">
+          {myPosts.isPending && <p className="text-[var(--dim)]">Loading your posts…</p>}
+          {myPosts.data?.posts.length === 0 && (
+            <p className="text-sm text-[var(--dim)]">
+              No posts yet.{" "}
+              <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "feed" })}>
+                Share what you're cooking
+              </button>
+              .
+            </p>
+          )}
+          {myPosts.data?.posts.map((post) => (
+            <article key={post.id} className="rr-card p-4">
+              <p className="text-xs text-[var(--dim)]">
+                {new Date(post.created_at).toLocaleDateString()}
+                {post.group_name ? ` · in ${post.group_name}` : ""}
+              </p>
+              <p className="mt-1 leading-relaxed">{post.body}</p>
+              {post.photo_url && <img src={post.photo_url} alt="Post photo" className="mt-2 h-56 w-full rounded-lg object-cover" />}
+              {post.recipe_id !== null && post.recipe_title && (
+                <button type="button" className="mt-2 text-sm font-medium text-[var(--accent)]" onClick={() => go({ kind: "recipe", id: post.recipe_id as number })}>
+                  🍳 {post.recipe_title}
+                </button>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+      {profileTab === "groups" && (
+        <div className="mt-4 space-y-3">
+          {myGroups.isPending && <p className="text-[var(--dim)]">Loading your groups…</p>}
+          {myGroups.data?.groups.length === 0 && (
+            <p className="text-sm text-[var(--dim)]">
+              You're not in any groups yet.{" "}
+              <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "groups" })}>
+                Find or start a group
+              </button>
+              .
+            </p>
+          )}
+          {myGroups.data?.groups.map((g) => (
+            <GroupCard key={g.id} group={g} go={go} />
           ))}
         </div>
       )}
@@ -3177,6 +3269,184 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
           </button>
         )}
       </section>
+    </div>
+  );
+}
+
+
+// Saved recipes (device-local favorites until Phase E account favorites).
+function FavoritesTab({ go }: { go: (v: View) => void }) {
+  const all = useQuery({ queryKey: ["recipes", "", "All"], queryFn: () => api.listRecipes({ query: "", category: "All" }) });
+  const [ids] = useState<number[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("rr-favorites") ?? "[]") as number[];
+    } catch {
+      return [];
+    }
+  });
+  const favs = (all.data?.recipes ?? []).filter((r) => ids.includes(r.id));
+  if (all.isPending) return <p className="mt-4 text-[var(--dim)]">Loading favorites…</p>;
+  if (favs.length === 0)
+    return (
+      <p className="mt-4 text-sm text-[var(--dim)]">
+        No saved recipes yet — tap ♡ Save on any recipe and it lands here.{" "}
+        <button type="button" className="font-medium text-[var(--accent)]" onClick={() => go({ kind: "discover" })}>
+          Browse recipes
+        </button>
+        .
+      </p>
+    );
+  return (
+    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      {favs.map((r) => (
+        <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
+      ))}
+    </div>
+  );
+}
+
+// Public cook profile (Phase C): cover, avatar, bio, follow counts,
+// Follow button, and Recipes / Activity / Groups tabs.
+function CookProfileView({ userId, go, signedIn }: { userId: string; go: (v: View) => void; signedIn: boolean }) {
+  const [tab, setTab] = useState<"recipes" | "activity" | "groups">("recipes");
+  const data = useQuery({ queryKey: ["cook-profile", userId], queryFn: () => api.getPublicProfile({ user_id: userId }) });
+  const allRecipes = useQuery({ queryKey: ["recipes", "", "All"], queryFn: () => api.listRecipes({ query: "", category: "All" }) });
+  const posts = useQuery({ queryKey: ["cook-posts", userId], queryFn: () => api.listUserPosts({ user_id: userId }) });
+  const groups = useQuery({ queryKey: ["cook-groups", userId], queryFn: () => api.listUserGroups({ user_id: userId }) });
+  const followInfo = useQuery({ queryKey: ["follow-info", userId], queryFn: () => api.getFollowInfo({ user_id: userId }) });
+  const p = data.data?.profile;
+  useEffect(() => {
+    if (p) {
+      setPageMeta({
+        title: `${p.display_name} | Recipe Rally`,
+        description: p.bio || `${p.display_name} shares recipes on Recipe Rally. Follow along and cook together.`,
+        url: `${SITE_URL}/cook/${userId}`,
+        type: "article",
+      });
+    }
+  }, [p, userId]);
+  if (data.isPending) return <p className="text-[var(--dim)]">Loading cook…</p>;
+  if (!p)
+    return (
+      <div className="rr-card mx-auto max-w-md p-6 text-center">
+        <h1 className="font-display text-xl font-bold">Cook not found</h1>
+        <p className="mt-2 text-sm text-[var(--dim)]">That profile doesn't exist (or the link is wrong).</p>
+        <button type="button" className={`${btnPrimary} mt-4`} onClick={() => go({ kind: "discover" })}>
+          Browse recipes
+        </button>
+      </div>
+    );
+  const theirs = (allRecipes.data?.recipes ?? []).filter((r) => r.owner_key === userId);
+  const joined = new Date(`${p.joined_date}T00:00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  return (
+    <div className="mx-auto max-w-3xl">
+      <div className="overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] shadow-sm">
+        <div className="h-36 bg-[var(--accent2)] sm:h-44">
+          {p.cover_url && <img src={p.cover_url} alt="" className="h-full w-full object-cover" />}
+        </div>
+        <div className="px-4 pb-4">
+          <div className="-mt-10 flex flex-wrap items-end gap-3">
+            <span className="rr-avatar h-20 w-20 shrink-0 border-4 border-[var(--surface)] text-2xl">
+              {p.avatar_url ? <img src={p.avatar_url} alt={`${p.display_name} profile photo`} /> : p.display_name.slice(0, 1)}
+            </span>
+            <div className="min-w-0 flex-1 pb-1">
+              <h1 className="font-display truncate text-2xl font-bold">
+                {p.display_name}
+                <TesterTitleChip title={p.title} />
+              </h1>
+              <p className="text-sm text-[var(--dim)]">
+                Joined {joined}
+                {p.location ? ` · ${p.location}` : ""}
+              </p>
+            </div>
+            {p.mine ? (
+              <button type="button" className={btnGhost} onClick={() => go({ kind: "profile" })}>
+                Edit my profile
+              </button>
+            ) : signedIn ? (
+              <FollowButton userId={userId} />
+            ) : (
+              <button type="button" className={btnPrimary} onClick={() => go({ kind: "auth", mode: "up" })}>
+                Join to follow
+              </button>
+            )}
+          </div>
+          {p.bio && <p className="mt-3 leading-relaxed">{p.bio}</p>}
+          <div className="mt-4 grid grid-cols-4 gap-2 text-center">
+            {[
+              [p.recipe_count, "Recipes"],
+              [followInfo.data?.followers ?? 0, "Followers"],
+              [followInfo.data?.following_count ?? 0, "Following"],
+              [p.post_count, "Posts"],
+            ].map(([n, label]) => (
+              <div key={label as string} className="rounded-lg bg-[var(--space-surface-alt)] px-1 py-2.5">
+                <div className="font-display text-xl font-bold">{n}</div>
+                <div className="text-xs text-[var(--dim)]">{label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="rr-tabs mt-6" role="tablist" aria-label="Cook sections">
+        {(
+          [
+            ["recipes", `Recipes (${theirs.length})`],
+            ["activity", `Activity (${p.post_count})`],
+            ["groups", "Groups"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            className={`rr-tab ${tab === key ? "rr-tab-active" : ""}`}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "recipes" &&
+        (theirs.length === 0 ? (
+          <p className="mt-4 text-sm text-[var(--dim)]">{p.display_name} hasn't added a recipe yet.</p>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {theirs.map((r) => (
+              <RecipeCardView key={r.id} recipe={r} onOpen={() => go({ kind: "recipe", id: r.id })} />
+            ))}
+          </div>
+        ))}
+      {tab === "activity" && (
+        <div className="mt-4 space-y-3">
+          {posts.isPending && <p className="text-[var(--dim)]">Loading posts…</p>}
+          {posts.data?.posts.length === 0 && <p className="text-sm text-[var(--dim)]">No posts yet.</p>}
+          {posts.data?.posts.map((post) => (
+            <article key={post.id} className="rr-card p-4">
+              <p className="text-xs text-[var(--dim)]">
+                {new Date(post.created_at).toLocaleDateString()}
+                {post.group_name ? ` · in ${post.group_name}` : ""}
+              </p>
+              <p className="mt-1 leading-relaxed">{post.body}</p>
+              {post.photo_url && <img src={post.photo_url} alt="Post photo" className="mt-2 h-56 w-full rounded-lg object-cover" />}
+              {post.recipe_id !== null && post.recipe_title && (
+                <button type="button" className="mt-2 text-sm font-medium text-[var(--accent)]" onClick={() => go({ kind: "recipe", id: post.recipe_id as number })}>
+                  🍳 {post.recipe_title}
+                </button>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+      {tab === "groups" && (
+        <div className="mt-4 space-y-3">
+          {groups.isPending && <p className="text-[var(--dim)]">Loading groups…</p>}
+          {groups.data?.groups.length === 0 && <p className="text-sm text-[var(--dim)]">No public groups to show.</p>}
+          {groups.data?.groups.map((g) => (
+            <GroupCard key={g.id} group={g} go={go} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -4690,7 +4960,7 @@ export function App() {
   // RecipeDetail and GroupView), so they are skipped here — a parent effect
   // would otherwise overwrite the child's specific tags.
   useEffect(() => {
-    if (view.kind === "recipe" || view.kind === "group") return;
+    if (view.kind === "recipe" || view.kind === "group" || view.kind === "cook") return;
     const base = PAGE_META[view.kind];
     if (!base) return;
     setPageMeta({ ...base, url: `${SITE_URL}${viewToPath(view).split("?")[0]}` });
@@ -4782,11 +5052,12 @@ export function App() {
         {view.kind === "groups" && <GroupsView go={go} signedIn={session.signedIn} />}
         {view.kind === "group" && <GroupView key={view.id} id={view.id} go={go} signedIn={session.signedIn} />}
         {view.kind === "testers" && <Testers signedIn={session.signedIn} go={go} />}
+        {view.kind === "cook" && <CookProfileView key={view.userId} userId={view.userId} go={go} signedIn={session.signedIn} />}
         {view.kind === "profile" && <ProfileView go={go} pro={pro} setPro={setPro} proPreview={proPreview} setProPreview={setProPreview} signedIn={session.signedIn} />}
         {view.kind === "form" && <RecipeForm id={view.id} go={go} signedIn={session.signedIn} />}
         {view.kind === "print" && <PrintView mode={view.mode} from={view.from} to={view.to} go={go} />}
         {view.kind === "auth" && (
-          <AuthView key={view.mode ?? "in"} initialMode={view.mode ?? "in"} onDone={() => go({ kind: "home" })} />
+          <AuthView key={view.mode ?? "in"} initialMode={view.mode ?? "in"} onDone={() => go({ kind: "feed" })} />
         )}
       </main>
       {view.kind !== "print" && <SiteFooter go={go} />}
