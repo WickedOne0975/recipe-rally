@@ -54,6 +54,12 @@ export type RecipeCard = {
   // source of gluten. A starting filter, not a medical guarantee.
   keto: boolean;
   gluten_free: boolean;
+  // Phase E form fields (migration 0011); null/empty until it runs.
+  prep_minutes: number | null;
+  cook_minutes: number | null;
+  difficulty: string | null;
+  diet_tags: string[];
+  status: "draft" | "published";
 };
 
 export type RecipeDetail = {
@@ -62,6 +68,7 @@ export type RecipeDetail = {
     source_url: string | null;
     ingredients: Ingredient[];
     instructions: string;
+    step_photo_urls: (string | null)[];
     nutrition: NutritionEstimate | null;
   };
   reviews: {
@@ -622,7 +629,12 @@ async function toCard(
 ): Promise<RecipeCard> {
   const r = ratings.get(row["id"] as number);
   const avg = r && r.count > 0 ? Math.round((r.sum / r.count) * 10) / 10 : null;
-  const tags = dietTagsForIngredients((row["ingredients"] as Ingredient[]) ?? []);
+  const computed = dietTagsForIngredients((row["ingredients"] as Ingredient[]) ?? []);
+  const dietTags = Array.isArray(row["diet_tags"]) ? (row["diet_tags"] as string[]) : [];
+  const tags = {
+    keto: computed.keto || dietTags.includes("keto"),
+    glutenFree: computed.glutenFree || dietTags.includes("gluten-free"),
+  };
   return {
     id: row["id"] as number,
     title: row["title"] as string,
@@ -643,6 +655,11 @@ async function toCard(
     created_at: row["created_at"] as string,
     keto: tags.keto,
     gluten_free: tags.glutenFree,
+    prep_minutes: (row["prep_minutes"] as number | null) ?? null,
+    cook_minutes: (row["cook_minutes"] as number | null) ?? null,
+    difficulty: (row["difficulty"] as string | null) ?? null,
+    diet_tags: dietTags,
+    status: row["status"] === "draft" ? "draft" : "published",
   };
 }
 
@@ -684,6 +701,19 @@ const ingredientInput = z.object({
 });
 
 // ---------- the API: one method per prototype server action ----------
+
+async function stepPhotoPaths(
+  photos: (Photo | null)[],
+  keep: (string | null)[],
+): Promise<(string | null)[]> {
+  const out: (string | null)[] = [];
+  for (let i = 0; i < Math.max(photos.length, keep.length); i++) {
+    const uploaded = photos[i] ? await uploadPhoto(photos[i] as Photo, "recipes") : null;
+    out.push(uploaded ?? keep[i] ?? null);
+  }
+  while (out.length > 0 && out[out.length - 1] === null) out.pop();
+  return out;
+}
 
 export const api = {
   async getProfile(): Promise<Profile> {
@@ -749,18 +779,20 @@ export const api = {
     return { ok: true };
   },
 
-  async listRecipes(args: { query?: string; category?: string; diets?: ("keto" | "gluten-free")[] }): Promise<{
+  async listRecipes(args: { query?: string; category?: string; diets?: ("keto" | "gluten-free")[]; includeIngredients?: string; excludeIngredients?: string }): Promise<{
     recipes: RecipeCard[];
     categories: string[];
   }> {
-    const { query = "", category = "All", diets = [] } = args;
+    const { query = "", category = "All", diets = [], includeIngredients = "", excludeIngredients = "" } = args;
     const myId = await currentUserId();
-    const { data, error } = await supabase
-      .from("recipes")
-      .select("id, title, category, area, servings, time_minutes, image_path, source, owner_id, ingredients, created_at")
-      .order("created_at", { ascending: false });
-    if (error) fail(error.message);
-    const rows = (data ?? []) as SupabaseRow[];
+    const cols = "id, title, category, area, servings, time_minutes, image_path, source, owner_id, ingredients, created_at";
+    let res: { data: unknown; error: { message: string } | null } = await supabase.from("recipes").select(`${cols}, prep_minutes, cook_minutes, difficulty, diet_tags, status`).order("created_at", { ascending: false });
+    if (res.error && isMissingTable(res.error))
+      res = await supabase.from("recipes").select(cols).order("created_at", { ascending: false });
+    if (res.error) fail(res.error.message);
+    const rows = ((res.data ?? []) as SupabaseRow[]).filter(
+      (r) => r["status"] !== "draft" || r["owner_id"] === myId,
+    );
     const names = await authorProfiles();
     const testerTitleMap = await testerTitles();
     const ratings = await ratingsFor(rows.map((r) => r["id"] as number));
@@ -773,6 +805,11 @@ export const api = {
         if (diets.includes("keto") && !tags.keto) return false;
         if (diets.includes("gluten-free") && !tags.glutenFree) return false;
       }
+      const inc = includeIngredients.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+      const exc = excludeIngredients.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+      const names = ((r["ingredients"] as Ingredient[]) ?? []).map((i) => i.name.toLowerCase());
+      if (inc.some((w) => !names.some((n) => n.includes(w)))) return false;
+      if (exc.some((w) => names.some((n) => n.includes(w)))) return false;
       if (!q) return true;
       const ingredients = (r["ingredients"] as Ingredient[]) ?? [];
       return (
@@ -808,12 +845,12 @@ export const api = {
     counts: { recipes: number; cooks: number; categories: number };
   }> {
     const myId = await currentUserId();
-    const { data, error } = await supabase
-      .from("recipes")
-      .select("id, title, category, area, servings, time_minutes, image_path, source, owner_id, created_at")
-      .order("created_at", { ascending: false });
-    if (error) fail(error.message);
-    const rows = (data ?? []) as SupabaseRow[];
+    const cols = "id, title, category, area, servings, time_minutes, image_path, source, owner_id, created_at";
+    let res: { data: unknown; error: { message: string } | null } = await supabase.from("recipes").select(`${cols}, prep_minutes, cook_minutes, difficulty, diet_tags, status`).order("created_at", { ascending: false });
+    if (res.error && isMissingTable(res.error))
+      res = await supabase.from("recipes").select(cols).order("created_at", { ascending: false });
+    if (res.error) fail(res.error.message);
+    const rows = ((res.data ?? []) as SupabaseRow[]).filter((r) => r["status"] !== "draft");
     const names = await authorProfiles();
     const testerTitleMap = await testerTitles();
     const ratings = await ratingsFor(rows.map((r) => r["id"] as number));
@@ -891,6 +928,7 @@ export const api = {
         source_url: row["source_url"] as string | null,
         ingredients,
         instructions: row["instructions"] as string,
+        step_photo_urls: (Array.isArray(row["step_photo_paths"]) ? (row["step_photo_paths"] as (string | null)[]) : []).map((p) => photoUrl(p)),
         nutrition: estimateNutrition(ingredients, row["servings"] as number),
       },
       reviews: ((revRows ?? []) as SupabaseRow[]).map((r) => ({
@@ -916,6 +954,13 @@ export const api = {
     ingredients: Ingredient[];
     instructions: string;
     photo?: Photo;
+    prep_minutes?: number | null;
+    cook_minutes?: number | null;
+    difficulty?: string | null;
+    diet_tags?: string[];
+    status?: "draft" | "published";
+    step_photos?: (Photo | null)[];
+    keep_step_photo_paths?: (string | null)[];
   }): Promise<{ id: number }> {
     const parsed = z
       .object({
@@ -928,29 +973,45 @@ export const api = {
         ingredients: z.array(ingredientInput).min(1).max(60),
         instructions: z.string().min(1),
         photo: photoInput,
+        prep_minutes: z.number().int().min(0).max(1440).nullable().default(null),
+        cook_minutes: z.number().int().min(0).max(1440).nullable().default(null),
+        difficulty: z.enum(["Easy", "Medium", "Hard"]).nullable().default(null),
+        diet_tags: z.array(z.enum(["keto", "gluten-free"])).default([]),
+        status: z.enum(["draft", "published"]).default("published"),
+        step_photos: z.array(z.object({ dataBase64: z.string().min(1), mimeType: z.string().min(1) }).nullable()).max(40).default([]),
+        keep_step_photo_paths: z.array(z.string().nullable()).max(40).default([]),
       })
       .parse(args);
     const me = await ensureProfile();
     const imagePath = await uploadPhoto(parsed.photo, "recipes");
-    const { data, error } = await supabase
-      .from("recipes")
-      .insert({
-        title: parsed.title,
-        description: parsed.description,
-        category: parsed.category,
-        area: parsed.area,
-        servings: parsed.servings,
-        time_minutes: parsed.time_minutes,
-        image_path: imagePath,
-        source: "user",
-        owner_id: me.id,
-        ingredients: parsed.ingredients,
-        instructions: parsed.instructions,
-      })
-      .select("id")
-      .single();
-    if (error || !data) fail(error?.message ?? "Could not save the recipe.");
-    return { id: (data as SupabaseRow)["id"] as number };
+    const base = {
+      title: parsed.title,
+      description: parsed.description,
+      category: parsed.category,
+      area: parsed.area,
+      servings: parsed.servings,
+      time_minutes: parsed.time_minutes ?? ((parsed.prep_minutes ?? 0) + (parsed.cook_minutes ?? 0) || null),
+      image_path: imagePath,
+      source: "user",
+      owner_id: me.id,
+      ingredients: parsed.ingredients,
+      instructions: parsed.instructions,
+    };
+    const extended = {
+      ...base,
+      prep_minutes: parsed.prep_minutes,
+      cook_minutes: parsed.cook_minutes,
+      difficulty: parsed.difficulty,
+      diet_tags: parsed.diet_tags,
+      status: parsed.status,
+      step_photo_paths: await stepPhotoPaths(parsed.step_photos, parsed.keep_step_photo_paths),
+    };
+    let res: { data: unknown; error: { message: string } | null } =
+      await supabase.from("recipes").insert(extended).select("id").single();
+    if (res.error && isMissingTable(res.error))
+      res = await supabase.from("recipes").insert(base).select("id").single();
+    if (res.error || !res.data) fail(res.error?.message ?? "Could not save the recipe.");
+    return { id: (res.data as SupabaseRow)["id"] as number };
   },
 
   async updateRecipe(args: {
@@ -964,6 +1025,13 @@ export const api = {
     ingredients: Ingredient[];
     instructions: string;
     photo?: Photo;
+    prep_minutes?: number | null;
+    cook_minutes?: number | null;
+    difficulty?: string | null;
+    diet_tags?: string[];
+    status?: "draft" | "published";
+    step_photos?: (Photo | null)[];
+    keep_step_photo_paths?: (string | null)[];
   }): Promise<{ ok: true }> {
     const parsed = z
       .object({
@@ -977,6 +1045,13 @@ export const api = {
         ingredients: z.array(ingredientInput).min(1).max(60),
         instructions: z.string().min(1),
         photo: photoInput,
+        prep_minutes: z.number().int().min(0).max(1440).nullable().default(null),
+        cook_minutes: z.number().int().min(0).max(1440).nullable().default(null),
+        difficulty: z.enum(["Easy", "Medium", "Hard"]).nullable().default(null),
+        diet_tags: z.array(z.enum(["keto", "gluten-free"])).default([]),
+        status: z.enum(["draft", "published"]).default("published"),
+        step_photos: z.array(z.object({ dataBase64: z.string().min(1), mimeType: z.string().min(1) }).nullable()).max(40).default([]),
+        keep_step_photo_paths: z.array(z.string().nullable()).max(40).default([]),
       })
       .parse(args);
     const myId = await requireUserId();
@@ -999,8 +1074,22 @@ export const api = {
     };
     const imagePath = await uploadPhoto(parsed.photo, "recipes");
     if (imagePath) patch["image_path"] = imagePath;
-    const { error } = await supabase.from("recipes").update(patch).eq("id", parsed.id);
-    if (error) fail(error.message);
+    if (parsed.time_minutes === null && (parsed.prep_minutes || parsed.cook_minutes))
+      patch["time_minutes"] = (parsed.prep_minutes ?? 0) + (parsed.cook_minutes ?? 0);
+    const extended = {
+      ...patch,
+      prep_minutes: parsed.prep_minutes,
+      cook_minutes: parsed.cook_minutes,
+      difficulty: parsed.difficulty,
+      diet_tags: parsed.diet_tags,
+      status: parsed.status,
+      step_photo_paths: await stepPhotoPaths(parsed.step_photos, parsed.keep_step_photo_paths),
+    };
+    let res: { data: unknown; error: { message: string } | null } =
+      await supabase.from("recipes").update(extended).eq("id", parsed.id);
+    if (res.error && isMissingTable(res.error))
+      res = await supabase.from("recipes").update(patch).eq("id", parsed.id);
+    if (res.error) fail(res.error.message);
     return { ok: true };
   },
 
@@ -1018,6 +1107,39 @@ export const api = {
     const { error } = await supabase.from("recipes").delete().eq("id", id);
     if (error) fail(error.message);
     return { ok: true };
+  },
+
+  // Account favorites (migration 0011). account=false means the table
+  // is not set up yet (or signed out) — the UI keeps device-local saves.
+  async listFavoriteIds(): Promise<{ ids: number[]; account: boolean }> {
+    const myId = await currentUserId();
+    if (!myId) return { ids: [], account: false };
+    const { data, error } = await supabase
+      .from("favorites")
+      .select("recipe_id")
+      .eq("user_id", myId)
+      .order("created_at", { ascending: false });
+    if (error) {
+      if (isMissingTable(error)) return { ids: [], account: false };
+      fail(error.message);
+    }
+    return { ids: ((data ?? []) as SupabaseRow[]).map((r) => r["recipe_id"] as number), account: true };
+  },
+
+  async setFavorite(args: { recipe_id: number; favorite: boolean }): Promise<{ ok: true; account: boolean }> {
+    const { recipe_id, favorite } = z
+      .object({ recipe_id: z.number().int().positive(), favorite: z.boolean() })
+      .parse(args);
+    const myId = await currentUserId();
+    if (!myId) return { ok: true, account: false };
+    const res = favorite
+      ? await supabase.from("favorites").upsert({ user_id: myId, recipe_id }, { onConflict: "user_id,recipe_id" })
+      : await supabase.from("favorites").delete().eq("user_id", myId).eq("recipe_id", recipe_id);
+    if (res.error) {
+      if (isMissingTable(res.error)) return { ok: true, account: false };
+      fail(res.error.message);
+    }
+    return { ok: true, account: true };
   },
 
   async addReview(args: {

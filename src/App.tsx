@@ -1011,6 +1011,8 @@ function RecipeCardView({ recipe, onOpen }: { recipe: RecipeCard; onOpen: () => 
           {recipe.category}
           {recipe.area ? ` · ${recipe.area}` : ""}
           {recipe.time_minutes ? ` · ${recipe.time_minutes} min` : ""}
+          {recipe.difficulty ? ` · ${recipe.difficulty}` : ""}
+          {recipe.status === "draft" ? " · Draft" : ""}
         </p>
         {(recipe.keto || recipe.gluten_free) && (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -1218,13 +1220,16 @@ function Discover({
   const [sort, setSort] = useState<"rated" | "newest" | "az" | "quickest">("rated");
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [diets, setDiets] = useState<("keto" | "gluten-free")[]>([]);
+  const [includeIng, setIncludeIng] = useState("");
+  const [excludeIng, setExcludeIng] = useState("");
   const recipes = useQuery({
-    queryKey: ["recipes", query, category, diets],
-    queryFn: () => api.listRecipes({ query, category, diets }),
+    queryKey: ["recipes", query, category, diets, includeIng, excludeIng],
+    queryFn: () =>
+      api.listRecipes({ query, category, diets, includeIngredients: includeIng, excludeIngredients: excludeIng }),
   });
   const toggleDiet = (d: "keto" | "gluten-free") =>
     setDiets((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
-  useEffect(() => setVisible(PAGE_SIZE), [query, category, area, maxTime, sort, diets]);
+  useEffect(() => setVisible(PAGE_SIZE), [query, category, area, maxTime, sort, diets, includeIng, excludeIng]);
   const areas = useMemo(
     () => [...new Set((recipes.data?.recipes ?? []).map((r) => r.area).filter(Boolean))].sort(),
     [recipes.data],
@@ -1338,6 +1343,15 @@ function Discover({
               Tags come from the ingredients listed — a starting point, not a medical guarantee.
             </p>
           </div>
+          <label className="mt-4 block">
+            <span className="rr-label">Must include ingredient</span>
+            <input aria-label="Must include ingredient" placeholder="e.g. chicken, garlic" value={includeIng} onChange={(e) => setIncludeIng(e.target.value)} className={inputCls} />
+          </label>
+          <label className="mt-3 block">
+            <span className="rr-label">Leave out ingredient</span>
+            <input aria-label="Leave out ingredient" placeholder="e.g. peanuts" value={excludeIng} onChange={(e) => setExcludeIng(e.target.value)} className={inputCls} />
+          </label>
+          <p className="mt-1.5 text-xs text-[var(--dim)]">Separate with commas. Handy for allergies and using up what's in the fridge.</p>
           {recipes.data && recipes.data.categories.length > 0 && (
             <div className="mt-4">
               <span className="rr-label">Category</span>
@@ -1430,23 +1444,39 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
   const [favorite, setFavorite] = useState(false);
   const [shareNote, setShareNote] = useState("");
   const [checked, setChecked] = useState<Set<number>>(new Set());
+  const accountFavs = useQuery({
+    queryKey: ["favorite-ids"],
+    queryFn: () => api.listFavoriteIds(),
+    enabled: signedIn,
+  });
   useEffect(() => {
+    if (accountFavs.data?.account) {
+      setFavorite(accountFavs.data.ids.includes(id));
+      return;
+    }
     try {
       const saved = JSON.parse(localStorage.getItem("rr-favorites") ?? "[]") as number[];
       setFavorite(saved.includes(id));
     } catch {
       setFavorite(false);
     }
-  }, [id]);
+  }, [id, accountFavs.data]);
   const toggleFavorite = () => {
+    const next = !favorite;
+    setFavorite(next);
     try {
       const saved = new Set(JSON.parse(localStorage.getItem("rr-favorites") ?? "[]") as number[]);
-      if (saved.has(id)) saved.delete(id);
-      else saved.add(id);
+      if (next) saved.add(id);
+      else saved.delete(id);
       localStorage.setItem("rr-favorites", JSON.stringify([...saved]));
-      setFavorite(saved.has(id));
     } catch {
-      setFavorite((f) => !f);
+      // device-local mirror is best-effort
+    }
+    if (signedIn) {
+      api
+        .setFavorite({ recipe_id: id, favorite: next })
+        .then(() => queryClient.invalidateQueries({ queryKey: ["favorite-ids"] }))
+        .catch(() => setFavorite(!next));
     }
   };
   const shareRecipe = async () => {
@@ -1611,7 +1641,13 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
       <div className="mt-3 flex flex-wrap gap-2" aria-label="Recipe facts">
         <span className="rr-chip">{recipe.category}</span>
         {recipe.area && <span className="rr-chip">{recipe.area}</span>}
-        {recipe.time_minutes ? <span className="rr-chip">⏱ {recipe.time_minutes} min</span> : null}
+        {recipe.prep_minutes ? <span className="rr-chip">Prep {recipe.prep_minutes} min</span> : null}
+        {recipe.cook_minutes ? <span className="rr-chip">Cook {recipe.cook_minutes} min</span> : null}
+        {!recipe.prep_minutes && !recipe.cook_minutes && recipe.time_minutes ? (
+          <span className="rr-chip">⏱ {recipe.time_minutes} min</span>
+        ) : null}
+        {recipe.difficulty && <span className="rr-chip">{recipe.difficulty}</span>}
+        {recipe.status === "draft" && <span className="rr-chip rr-chip-active">Draft — only you can see this</span>}
         <span className="rr-chip">🍽 {recipe.servings} servings</span>
       </div>
       <div className="rr-card mt-4 flex flex-wrap items-center gap-3 p-4">
@@ -1860,7 +1896,12 @@ function RecipeDetail({ id, go, signedIn }: { id: number; go: (v: View) => void;
             .map((p, i) => (
               <li key={i} className="flex gap-3">
                 <span className="rr-step-num" aria-hidden>{i + 1}</span>
-                <p className="pt-0.5">{p.trim()}</p>
+                <div className="min-w-0 flex-1">
+                  <p className="pt-0.5">{p.trim()}</p>
+                  {recipe.step_photo_urls?.[i] && (
+                    <img src={recipe.step_photo_urls[i] as string} alt={`Step ${i + 1}`} className="mt-2 h-44 w-full rounded-lg object-cover" loading="lazy" />
+                  )}
+                </div>
               </li>
             ))}
         </ol>
@@ -2243,8 +2284,9 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
 
   return (
     <div>
+      <p className="rr-eyebrow">Your week, planned</p>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-display text-2xl font-bold">Meal planner</h1>
+        <h1 className="rr-section-title">Menu planner</h1>
         <div className="flex gap-2">
           <div className="flex rounded-lg border border-[var(--border)]" role="group" aria-label="Planner range">
             {(["week", "month"] as const).map((m) => (
@@ -2289,7 +2331,7 @@ function Planner({ go, signedIn }: { go: (v: View) => void; signedIn: boolean })
           return (
             <section
               key={day}
-              className={`rounded-[var(--radius)] border bg-[var(--surface)] p-3 ${isToday ? "border-[var(--accent)]" : "border-[var(--border)]"}`}
+              className={`rr-card p-3 ${isToday ? "outline-2 outline-[var(--accent)]" : ""}`}
             >
               <h2 className="font-display text-base font-semibold">
                 {prettyDate(day)}
@@ -2487,7 +2529,32 @@ function Shopping({ signedIn }: { signedIn: boolean }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Shopping list</h1>
+      <p className="rr-eyebrow">From your menu to the store</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="rr-section-title">Shopping list</h1>
+        <div className="no-print flex gap-2">
+          <button type="button" className={btnGhost} onClick={() => window.print()}>
+            Print list
+          </button>
+          <button
+            type="button"
+            className={btnGhost}
+            onClick={async () => {
+              const text = (data?.sections ?? [])
+                .map((sec) => `${sec.section}\n${sec.items.map((i) => `- ${i.name}${i.detail ? ` (${i.detail})` : ""}`).join("\n")}`)
+                .join("\n\n");
+              try {
+                if (navigator.share) await navigator.share({ title: "Recipe Rally shopping list", text });
+                else await navigator.clipboard.writeText(text);
+              } catch {
+                // sharing cancelled
+              }
+            }}
+          >
+            Share list
+          </button>
+        </div>
+      </div>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Built automatically from the meals in your plan — plan more meals and the list grows with them.
       </p>
@@ -2545,14 +2612,27 @@ function Shopping({ signedIn }: { signedIn: boolean }) {
         </div>
       )}
       {data && data.item_count > 0 && (
-        <p className="mt-4 font-display text-lg font-semibold">
-          {data.item_count} items · estimated total ${data.total_est.toFixed(2)}
-        </p>
+        <>
+          <p className="mt-4 font-display text-lg font-semibold">
+            {data.item_count} items · estimated total ${data.total_est.toFixed(2)}
+          </p>
+          <p className="text-sm text-[var(--dim)]" aria-live="polite">
+            {data.sections.flatMap((s) => s.items).filter((i) => i.checked).length} of {data.item_count} in the cart
+          </p>
+          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[var(--space-surface-alt)]" aria-hidden>
+            <div
+              className="h-full rounded-full bg-[var(--accent2)] transition-all"
+              style={{
+                width: `${Math.round((data.sections.flatMap((s) => s.items).filter((i) => i.checked).length / Math.max(1, data.item_count)) * 100)}%`,
+              }}
+            />
+          </div>
+        </>
       )}
       {data?.sections.map((section) => (
         <section key={section.section} className="mt-4">
           <h2 className="font-display text-base font-semibold text-[var(--accent2)]">{section.section}</h2>
-          <ul className="mt-2 divide-y divide-[var(--border)] rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)]">
+          <ul className="rr-card mt-2 divide-y divide-[var(--border)]">
             {section.items.map((item) => (
               <li key={`${section.section}-${item.name}-${item.custom_id ?? "auto"}`} className="flex items-start gap-3 px-3 py-2.5">
                 <input
@@ -3313,16 +3393,19 @@ function ProfileView({ go, pro, setPro, proPreview, setProPreview, signedIn }: {
 }
 
 
-// Saved recipes (device-local favorites until Phase E account favorites).
+// Saved recipes: account favorites (migration 0011) merged with any
+// device-local saves from before sign-in.
 function FavoritesTab({ go }: { go: (v: View) => void }) {
   const all = useQuery({ queryKey: ["recipes", "", "All"], queryFn: () => api.listRecipes({ query: "", category: "All" }) });
-  const [ids] = useState<number[]>(() => {
+  const account = useQuery({ queryKey: ["favorite-ids"], queryFn: () => api.listFavoriteIds() });
+  const [localIds] = useState<number[]>(() => {
     try {
       return JSON.parse(localStorage.getItem("rr-favorites") ?? "[]") as number[];
     } catch {
       return [];
     }
   });
+  const ids = [...new Set([...(account.data?.ids ?? []), ...localIds])];
   const favs = (all.data?.recipes ?? []).filter((r) => ids.includes(r.id));
   if (all.isPending) return <p className="mt-4 text-[var(--dim)]">Loading favorites…</p>;
   if (favs.length === 0)
@@ -3493,6 +3576,11 @@ function CookProfileView({ userId, go, signedIn }: { userId: string; go: (v: Vie
 }
 
 // ---------- recipe form ----------
+// ---------- add / edit recipe (Phase E upload form) ----------
+// SocialChef-style front-end submission: photo, category/cuisine,
+// prep + cook times, servings, difficulty, diet tags, ingredient rows
+// (amount / unit / name), step rows with optional photos, story text,
+// draft or publish. Photo import later pre-fills this same form.
 function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => void; signedIn: boolean }) {
   const queryClient = useQueryClient();
   const existing = useQuery({
@@ -3505,9 +3593,16 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
   const [category, setCategory] = useState("Miscellaneous");
   const [area, setArea] = useState("");
   const [servings, setServings] = useState(4);
-  const [timeMinutes, setTimeMinutes] = useState("");
-  const [ingredients, setIngredients] = useState<{ name: string; measure: string }[]>([{ name: "", measure: "" }]);
-  const [instructions, setInstructions] = useState("");
+  const [prepMinutes, setPrepMinutes] = useState("");
+  const [cookMinutes, setCookMinutes] = useState("");
+  const [difficulty, setDifficulty] = useState("");
+  const [dietTags, setDietTags] = useState<string[]>([]);
+  const [ingredients, setIngredients] = useState<{ amount: string; unit: string; name: string }[]>([
+    { amount: "", unit: "", name: "" },
+  ]);
+  const [steps, setSteps] = useState<{ text: string; photo: Photo | null; keepUrl: string | null }[]>([
+    { text: "", photo: null, keepUrl: null },
+  ]);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [filled, setFilled] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -3521,24 +3616,65 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
       setCategory(r.category);
       setArea(r.area);
       setServings(r.servings);
-      setTimeMinutes(r.time_minutes ? String(r.time_minutes) : "");
-      setIngredients(r.ingredients.length > 0 ? r.ingredients : [{ name: "", measure: "" }]);
-      setInstructions(r.instructions);
+      setPrepMinutes(r.prep_minutes ? String(r.prep_minutes) : "");
+      setCookMinutes(r.cook_minutes ? String(r.cook_minutes) : r.time_minutes ? String(r.time_minutes) : "");
+      setDifficulty(r.difficulty ?? "");
+      setDietTags(r.diet_tags ?? []);
+      setIngredients(
+        r.ingredients.length > 0
+          ? r.ingredients.map((i) => {
+              const m = i.measure.trim().match(/^([\d./\s½¼¾⅓⅔-]+)\s*(.*)$/);
+              return m && /\d/.test(m[1])
+                ? { amount: m[1].trim(), unit: m[2].trim(), name: i.name }
+                : { amount: "", unit: i.measure.trim(), name: i.name };
+            })
+          : [{ amount: "", unit: "", name: "" }],
+      );
+      const lines = r.instructions.split(/\r?\n+/).filter((p) => p.trim());
+      setSteps(
+        lines.length > 0
+          ? lines.map((text, i) => ({ text: text.trim(), photo: null, keepUrl: r.step_photo_urls?.[i] ?? null }))
+          : [{ text: "", photo: null, keepUrl: null }],
+      );
       setFilled(true);
     }
   }, [id, existing.data, filled]);
 
+  const move = <T,>(list: T[], i: number, dir: -1 | 1): T[] => {
+    const j = i + dir;
+    if (j < 0 || j >= list.length) return list;
+    const next = [...list];
+    [next[i], next[j]] = [next[j], next[i]];
+    return next;
+  };
+
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (status: "draft" | "published") => {
       const payload = {
         title: title.trim(),
         description: description.trim(),
         category,
         area: area.trim(),
         servings,
-        time_minutes: timeMinutes ? Number(timeMinutes) : null,
-        ingredients: ingredients.filter((i) => i.name.trim()),
-        instructions: instructions.trim(),
+        time_minutes: null,
+        prep_minutes: prepMinutes ? Number(prepMinutes) : null,
+        cook_minutes: cookMinutes ? Number(cookMinutes) : null,
+        difficulty: difficulty || null,
+        diet_tags: dietTags,
+        status,
+        ingredients: ingredients
+          .filter((i) => i.name.trim())
+          .map((i) => ({ name: i.name.trim(), measure: [i.amount.trim(), i.unit.trim()].filter(Boolean).join(" ") })),
+        instructions: steps.filter((s) => s.text.trim()).map((s) => s.text.trim()).join("\n"),
+        step_photos: steps.filter((s) => s.text.trim()).map((s) => s.photo),
+        keep_step_photo_paths: steps
+          .filter((s) => s.text.trim())
+          .map((s) => {
+            if (!s.keepUrl) return null;
+            const marker = "/photos/";
+            const idx = s.keepUrl.indexOf(marker);
+            return idx >= 0 ? decodeURIComponent(s.keepUrl.slice(idx + marker.length)) : null;
+          }),
         ...(photo ? { photo } : {}),
       };
       return id !== null ? await api.updateRecipe({ id, ...payload }) : await api.createRecipe(payload);
@@ -3552,108 +3688,156 @@ function RecipeForm({ id, go, signedIn }: { id: number | null; go: (v: View) => 
     onError: (error) => setSaveError(error.message),
   });
 
-  const valid = title.trim() && instructions.trim() && ingredients.some((i) => i.name.trim());
+  const valid = title.trim() && steps.some((s) => s.text.trim()) && ingredients.some((i) => i.name.trim());
+  const submit = (status: "draft" | "published") => {
+    if (!valid) {
+      setFormError("A recipe needs a title, at least one named ingredient, and at least one step before it can be saved.");
+      return;
+    }
+    setFormError("");
+    setSaveError("");
+    save.mutate(status);
+  };
 
   if (!signedIn) return <AuthView onDone={() => go({ kind: "form", id })} />;
 
   return (
     <form
-      className="mx-auto max-w-2xl space-y-4"
+      className="mx-auto max-w-3xl space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!valid) {
-          setFormError("A recipe needs a title, at least one named ingredient, and the method before it can be saved.");
-          return;
-        }
-        setFormError("");
-        setSaveError("");
-        save.mutate();
+        submit("published");
       }}
     >
-      <h1 className="font-display text-2xl font-bold">{id !== null ? "Edit recipe" : "Add a recipe"}</h1>
-      <label className="block">
-        <span className="rr-label">Title</span>
-        <input maxLength={120} aria-label="Recipe title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Grandma's chicken soup" className={inputCls} />
-      </label>
-      <label className="block">
-        <span className="rr-label">Short description</span>
-        <input maxLength={600} aria-label="Recipe description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="One line about the dish" className={inputCls} />
-      </label>
-      <div className="grid grid-cols-2 gap-3">
+      <p className="rr-eyebrow">Share with the community</p>
+      <h1 className="rr-section-title">{id !== null ? "Edit recipe" : "Upload a recipe"}</h1>
+      <section className="rr-card space-y-4 p-4 sm:p-5" aria-label="Recipe basics">
         <label className="block">
-          <span className="rr-label">Category</span>
-          <select aria-label="Recipe category" value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls}>
-            {["Beef", "Chicken", "Pork", "Seafood", "Pasta", "Vegetarian", "Vegan", "Dessert", "Breakfast", "Side", "Starter", "Miscellaneous"].map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
+          <span className="rr-label">Title</span>
+          <input maxLength={120} aria-label="Recipe title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Grandma's chicken soup" className={inputCls} />
         </label>
         <label className="block">
-          <span className="rr-label">Cuisine / area</span>
-          <input maxLength={60} aria-label="Recipe cuisine" value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Mexican" className={inputCls} />
+          <span className="rr-label">Story / description</span>
+          <textarea maxLength={600} rows={3} aria-label="Recipe description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Where this recipe comes from, who taught you, when you make it…" className={inputCls} />
         </label>
-        <label className="block">
-          <span className="rr-label">Servings</span>
-          <input min={1} max={50} type="number" aria-label="Recipe servings" value={servings} onChange={(e) => setServings(Number(e.target.value))} className={inputCls} />
-        </label>
-        <label className="block">
-          <span className="rr-label">Time (minutes, optional)</span>
-          <input min={0} max={1440} type="number" aria-label="Recipe time in minutes" value={timeMinutes} onChange={(e) => setTimeMinutes(e.target.value)} className={inputCls} />
-        </label>
-      </div>
-      <fieldset>
-        <legend className="mb-1 text-sm font-medium">Ingredients</legend>
-        <div className="space-y-2">
-          {ingredients.map((ing, i) => (
-            <div key={i} className="flex gap-2">
-              <input
-                aria-label={`Ingredient ${i + 1} amount`}
-                placeholder="Amount — 2 cups"
-                value={ing.measure}
-                onChange={(e) => setIngredients(ingredients.map((x, j) => (j === i ? { ...x, measure: e.target.value } : x)))}
-                className={`${inputCls} w-2/5`}
-              />
-              <input
-                
-                aria-label={`Ingredient ${i + 1} name`}
-                placeholder="Ingredient name"
-                value={ing.name}
-                onChange={(e) => setIngredients(ingredients.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
-                className={inputCls}
-              />
+        <PhotoPicker label="Photo of the dish" photo={photo} onChange={setPhoto} />
+        {id !== null && existing.data?.recipe.image_url && !photo && (
+          <img src={existing.data.recipe.image_url} alt="Current recipe photo" className="h-44 w-full rounded-lg object-cover" />
+        )}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <label className="block">
+            <span className="rr-label">Category</span>
+            <select aria-label="Recipe category" value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls}>
+              {["Beef", "Chicken", "Pork", "Seafood", "Pasta", "Vegetarian", "Vegan", "Dessert", "Breakfast", "Side", "Starter", "Miscellaneous"].map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="rr-label">Cuisine / area</span>
+            <input maxLength={60} aria-label="Recipe cuisine" value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Mexican" className={inputCls} />
+          </label>
+          <label className="block">
+            <span className="rr-label">Difficulty</span>
+            <select aria-label="Recipe difficulty" value={difficulty} onChange={(e) => setDifficulty(e.target.value)} className={inputCls}>
+              <option value="">Not set</option>
+              {["Easy", "Medium", "Hard"].map((d) => (
+                <option key={d}>{d}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="rr-label">Prep (minutes)</span>
+            <input min={0} max={1440} type="number" aria-label="Prep time in minutes" value={prepMinutes} onChange={(e) => setPrepMinutes(e.target.value)} className={inputCls} />
+          </label>
+          <label className="block">
+            <span className="rr-label">Cook (minutes)</span>
+            <input min={0} max={1440} type="number" aria-label="Cook time in minutes" value={cookMinutes} onChange={(e) => setCookMinutes(e.target.value)} className={inputCls} />
+          </label>
+          <label className="block">
+            <span className="rr-label">Servings</span>
+            <input min={1} max={50} type="number" aria-label="Recipe servings" value={servings} onChange={(e) => setServings(Number(e.target.value))} className={inputCls} />
+          </label>
+        </div>
+        <div>
+          <span className="rr-label">Diet tags</span>
+          <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="Diet tags">
+            {([
+              ["keto", "Keto"],
+              ["gluten-free", "Gluten-free"],
+            ] as const).map(([value, label]) => (
               <button
+                key={value}
                 type="button"
-                aria-label={`Remove ingredient ${i + 1}`}
-                className="px-2 text-[var(--dim)]"
-                onClick={() => setIngredients(ingredients.filter((_, j) => j !== i))}
+                aria-pressed={dietTags.includes(value)}
+                className={`rr-chip ${dietTags.includes(value) ? "rr-chip-active" : ""}`}
+                onClick={() => setDietTags((prev) => (prev.includes(value) ? prev.filter((x) => x !== value) : [...prev, value]))}
               >
-                ✕
+                {label}
               </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-xs text-[var(--dim)]">Only tag it if you're sure — cooks rely on these for their health.</p>
+        </div>
+      </section>
+
+      <section className="rr-card p-4 sm:p-5" aria-label="Ingredients">
+        <h2 className="font-display text-lg font-semibold">Ingredients</h2>
+        <div className="mt-3 space-y-2">
+          {ingredients.map((ing, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2">
+              <input aria-label={`Ingredient ${i + 1} amount`} placeholder="2" value={ing.amount} onChange={(e) => setIngredients(ingredients.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} className={`${inputCls} w-20`} />
+              <input aria-label={`Ingredient ${i + 1} unit`} placeholder="cups" value={ing.unit} onChange={(e) => setIngredients(ingredients.map((x, j) => (j === i ? { ...x, unit: e.target.value } : x)))} className={`${inputCls} w-28`} />
+              <input aria-label={`Ingredient ${i + 1} name`} placeholder="Ingredient name" value={ing.name} onChange={(e) => setIngredients(ingredients.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} className={`${inputCls} min-w-40 flex-1`} />
+              <button type="button" aria-label={`Move ingredient ${i + 1} up`} className="px-1 text-[var(--dim)]" onClick={() => setIngredients(move(ingredients, i, -1))}>↑</button>
+              <button type="button" aria-label={`Move ingredient ${i + 1} down`} className="px-1 text-[var(--dim)]" onClick={() => setIngredients(move(ingredients, i, 1))}>↓</button>
+              <button type="button" aria-label={`Remove ingredient ${i + 1}`} className="px-1 text-[var(--dim)]" onClick={() => setIngredients(ingredients.filter((_, j) => j !== i))}>✕</button>
             </div>
           ))}
         </div>
-        <button type="button" className="mt-2 text-sm font-medium text-[var(--accent)]" onClick={() => setIngredients([...ingredients, { name: "", measure: "" }])}>
+        <button type="button" className="mt-3 text-sm font-medium text-[var(--accent)]" onClick={() => setIngredients([...ingredients, { amount: "", unit: "", name: "" }])}>
           + Add ingredient
         </button>
-      </fieldset>
-      <label className="block">
-        <span className="rr-label">Method</span>
-        <textarea  aria-label="Recipe method" rows={8} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="Step by step — one step per line works well." className={inputCls} />
-      </label>
-      <PhotoPicker label="Photo of the dish" photo={photo} onChange={setPhoto} />
-      {id !== null && existing.data?.recipe.image_url && !photo && (
-        <img src={existing.data.recipe.image_url} alt="Current recipe photo" className="h-36 w-full rounded-lg object-cover" />
-      )}
+      </section>
+
+      <section className="rr-card p-4 sm:p-5" aria-label="Steps">
+        <h2 className="font-display text-lg font-semibold">Steps</h2>
+        <div className="mt-3 space-y-4">
+          {steps.map((step, i) => (
+            <div key={i} className="flex gap-3">
+              <span className="rr-step-num mt-1" aria-hidden>{i + 1}</span>
+              <div className="min-w-0 flex-1 space-y-2">
+                <textarea aria-label={`Step ${i + 1}`} rows={2} value={step.text} onChange={(e) => setSteps(steps.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))} placeholder="What happens in this step?" className={inputCls} />
+                {step.keepUrl && !step.photo && <img src={step.keepUrl} alt={`Step ${i + 1} photo`} className="h-28 w-full rounded-lg object-cover" />}
+                <PhotoPicker label={`Step ${i + 1} photo (optional)`} photo={step.photo} onChange={(p) => setSteps(steps.map((x, j) => (j === i ? { ...x, photo: p } : x)))} />
+              </div>
+              <div className="flex flex-col">
+                <button type="button" aria-label={`Move step ${i + 1} up`} className="px-1 text-[var(--dim)]" onClick={() => setSteps(move(steps, i, -1))}>↑</button>
+                <button type="button" aria-label={`Move step ${i + 1} down`} className="px-1 text-[var(--dim)]" onClick={() => setSteps(move(steps, i, 1))}>↓</button>
+                <button type="button" aria-label={`Remove step ${i + 1}`} className="px-1 text-[var(--dim)]" onClick={() => setSteps(steps.filter((_, j) => j !== i))}>✕</button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <button type="button" className="mt-3 text-sm font-medium text-[var(--accent)]" onClick={() => setSteps([...steps, { text: "", photo: null, keepUrl: null }])}>
+          + Add step
+        </button>
+      </section>
+
       {formError && <p className="text-sm text-[var(--accent)]">{formError}</p>}
       {saveError && <p className="text-sm text-[var(--accent)]">{saveError}</p>}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <button type="submit" className={btnPrimary} disabled={save.isPending}>
-          {id !== null ? "Save changes" : "Publish recipe"}
+          {id !== null ? "Save & publish" : "Publish recipe"}
+        </button>
+        <button type="button" className={btnGhost} disabled={save.isPending} onClick={() => submit("draft")}>
+          Save as draft
         </button>
         <button type="button" className={btnGhost} onClick={() => (id !== null ? go({ kind: "recipe", id }) : go({ kind: "discover" }))}>
           Cancel
         </button>
       </div>
+      <p className="text-xs text-[var(--dim)]">Drafts are private to you until you publish. Only share recipes that are yours to share.</p>
     </form>
   );
 }
